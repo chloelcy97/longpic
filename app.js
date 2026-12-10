@@ -1,438 +1,1755 @@
-/* 长图 · 长微博排版
-   排版全在 canvas 里做：先量字、断行、分页，再一张张画出来。
-
-   页面尺寸不是随便定的。微博的规矩是：一边超过 1080、另一边不到 1080，
-   且宽高比大于 2，就原样保留；否则把长边压到 1080。所以 1080×1440 会被
-   压成 810×1080，字缩了两成半，看着就糊。这里出图一律 1080 宽、
-   高度至少 2240（比 2.07），落在「不动」那一档里。
-   剩下的只有文件体积：超过 500KB 会被转成 70% 质量的 JPG。 */
-
+(() => {
 'use strict';
 
-const W = 1080;                 // 出图宽度
-// 疏密：一整套留白，行距、段距、边距一起动
+/* ==========================================================================
+   长图 · 长微博排版引擎
+   - 出版级微排版：连续全角标点挤压、行首引号视觉对齐、盘古之白、标题均衡断行、
+     标题后首段顶格、轻字距、极细纸纹
+   - 6 套极简版式：朱线 / 刊头 / 书页 / 信笺 / 边注 / 大字
+   - 5 款纸色：素白 / 宣白 / 苔灰 / 月灰 / 夜墨
+   - 4 套字体：黑体 / 宋体（思源宋体）/ 文楷（霞鹜文楷）/ 宋黑
+   - 可选顶部题图（3:2 / 16:9 / 原比 + 图注）与眉标
+   - 二分均衡分页 + 续页眉题 + 微博防压缩体积控制（1080×2240+ / ≤500KB）
+   ========================================================================== */
+
+const W = 1080;
+const MIN_H = 2240;
+const SAFE_BYTES = 500 * 1024;
+
 const AIR = {
-  tight: { lh:1.72, para:0.55, padX:84,  padTop:92,  padBottom:96 },
-  mid  : { lh:1.85, para:0.75, padX:96,  padTop:112, padBottom:118 },
-  loose: { lh:2.00, para:1.00, padX:110, padTop:138, padBottom:146 },
+  tight: { lh: 1.76, para: 0.56, padX: 88,  padTop: 96,  padBottom: 98 },
+  mid  : { lh: 1.90, para: 0.78, padX: 102, padTop: 118, padBottom: 122 },
+  loose: { lh: 2.06, para: 1.04, padX: 118, padTop: 144, padBottom: 150 },
 };
-const MIN_H = 2240;             // 宽高比 2.07，刚过微博那道线
-const SAFE_BYTES = 500 * 1024;  // 超过这个会被重新压
 
 const SIZES = { s: 36, m: 41, l: 47 };
 
-const FONTS = {
-  song: '"Songti SC","Source Han Serif SC","Noto Serif CJK SC","SimSun",serif',
+const FONT_FAMILIES = {
+  song: '"Noto Serif SC","Songti SC","Source Han Serif SC","STSong","SimSun",serif',
   hei : '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Heiti SC",sans-serif',
+  kai : '"LXGW WenKai Screen","LXGW WenKai","LXGW WenKai TC","STKaiti","Kaiti SC","BiauKai","KaiTi","STFangsong",serif',
 };
 
-// 白底。正文墨色偏暖，其余都是它的淡度
-const C = { bg:'#FFFFFF', ink:'#141310', sub:'#A29C93', hair:'#DAD5CC', rule:'#C7C1B7', faint:'#E4DED4',
-            red:'#C0402A' };
+const PAPERS = {
+  white: { bg: '#FFFFFF', ink: '#151411', quote: '#4E4A42', sub: '#8F897F', hair: '#DDD8CE', rule: '#24221D', accent: '#B83B26', grain: 0 },
+  warm : { bg: '#FAF7F0', ink: '#1D1A15', quote: '#544D42', sub: '#8C8476', hair: '#DFD8C8', rule: '#2A251D', accent: '#B83B26', grain: 0.020 },
+  moss : { bg: '#EEF1EC', ink: '#19211D', quote: '#4B5751', sub: '#7C8781', hair: '#D2DBD4', rule: '#24302A', accent: '#A84832', grain: 0.018 },
+  stone: { bg: '#F2F3F0', ink: '#171A19', quote: '#4B5250', sub: '#7F8683', hair: '#D4D9D5', rule: '#232826', accent: '#36586B', grain: 0.018 },
+  ink  : { bg: '#161513', ink: '#EAE5DB', quote: '#B5AFA3', sub: '#7F796F', hair: '#2E2B26', rule: '#C8C2B6', accent: '#DF644C', grain: 0.026, dark: true },
+};
 
-// 不能出现在行首 / 行尾的标点
-const NO_HEAD = new Set('，。、；：？！）】》」』〉％,.;:?!)]}…—·”’');
+const STYLE_DESCS = {
+  redbar  : '题头上方一道红线，常规左对齐。',
+  masthead: '报刊双横线题头，落款放在右上角。',
+  book    : '标题和页码都居中，像书的内页。',
+  letter  : '四周加一圈细框，落款旁带一枚小红点。',
+  margin  : '左侧留出窄边栏，## 小标题自动落在左边。',
+  oversize: '大号标题配一条横线，适合短标题。',
+};
+
+const NO_HEAD = new Set('，。、；：？！）】》」』〉％,.;:?!)]}·”’');
 const NO_TAIL = new Set('（【《「『〈([{“‘');
+const OPEN_PUNC = new Set('（【《「『〈“‘');
+const CLOSE_PUNC = new Set('，。、；：？！）】》」』〉”’');
+const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/;
+const LATIN_RE = /[A-Za-z0-9]/;
+
+const STORAGE_KEY = 'longpic';
+const THEME_KEY = 'longpic.theme';
 
 const state = {
-  title:'', body:'', sign:'',
-  font:'hei', size:'m', style:'redbar', height:4000, indent:1, air:'mid',
+  title: '',
+  body: '',
+  kicker: '',
+  sign: '',
+  font: 'mix',
+  size: 'm',
+  style: 'redbar',
+  paper: 'warm',
+  height: 4000,
+  indent: 1,
+  air: 'mid',
+  coverRatio: '3:2',
+  coverCaption: '',
 };
 
-const $ = s => document.querySelector(s);
-const el = { title:$('#title'), body:$('#body'), sign:$('#sign'),
-             sheets:$('#sheets'), hint:$('#hint'), count:$('#count'), pages:$('#pages'), save:$('#save') };
+// 题图只存在内存，不塞进 localStorage 避免超限
+const cover = { img: null, url: null };
+
+const $ = (sel, root = document) => root.querySelector(sel);
+
+const el = {
+  title: $('#title'),
+  body: $('#body'),
+  kicker: $('#kicker'),
+  sign: $('#sign'),
+  coverInput: $('#cover-input'),
+  coverDrop: $('#cover-drop'),
+  coverBox: $('#cover-box'),
+  coverThumb: $('#cover-thumb'),
+  coverRatio: $('#cover-ratio'),
+  coverCaption: $('#cover-caption'),
+  coverRemove: $('#cover-remove'),
+  sheets: $('#sheets'),
+  hint: $('#hint'),
+  count: $('#count'),
+  pages: $('#pages'),
+  draftStatus: $('#draft-status'),
+  styleDesc: $('#style-desc'),
+  save: $('#save'),
+  demo: $('#demo'),
+  clear: $('#clear'),
+  tabs: $('#tabs'),
+  panelWrite: $('#panel-write'),
+  panelSet: $('#panel-set'),
+  themeSwitch: $('#theme-switch'),
+  lightbox: $('#lightbox'),
+  lbTitle: $('#lb-title'),
+  lbInfo: $('#lb-info'),
+  lbBody: $('#lb-body'),
+  lbCopy: $('#lb-copy'),
+  lbSave: $('#lb-save'),
+  lbClose: $('#lb-close'),
+  toast: $('#toast'),
+  toastMsg: $('#toast-msg'),
+  toastAction: $('#toast-action'),
+};
 
 const measurer = document.createElement('canvas').getContext('2d');
+const graphemeSegmenter = typeof Intl !== 'undefined' && Intl.Segmenter
+  ? new Intl.Segmenter('zh-Hans', { granularity: 'grapheme' })
+  : null;
 
-/* ── 断行 ───────────────────────────────────────────── */
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// 连续的拉丁字母和数字算一个整体，别把单词劈开
-function tokenize(text){
-  const out = [];
-  const re = /[A-Za-z0-9]+(?:['’\-.][A-Za-z0-9]+)*/g;
-  let last = 0, m;
-  while ((m = re.exec(text))){
-    for (const ch of text.slice(last, m.index)) out.push(ch);
-    out.push(m[0]);
+let currentCanvases = [];
+let encodedResults = [];
+let prevSheetCount = 0;
+let lightboxIndex = -1;
+let lightboxUrl = null;
+let sizeJob = 0;
+
+/* ── 确定性纸纹贴片（无闪烁、极轻量） ────────────────────────────── */
+
+const grainCache = new Map();
+
+function getGrainPattern(ctx, dark) {
+  const key = dark ? 'dark' : 'light';
+  let tile = grainCache.get(key);
+  if (!tile) {
+    const s = 160;
+    tile = document.createElement('canvas');
+    tile.width = s;
+    tile.height = s;
+    const tctx = tile.getContext('2d');
+    const img = tctx.createImageData(s, s);
+    const data = img.data;
+    // 轻量 LCG 伪随机，保证每次重绘纸纹固定不抖动
+    let seed = dark ? 9137 : 4219;
+    for (let i = 0; i < data.length; i += 4) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const v = (seed >>> 24);
+      const tone = dark ? (v > 128 ? 255 : 0) : (v > 140 ? 110 : 30);
+      data[i] = tone;
+      data[i + 1] = tone;
+      data[i + 2] = tone;
+      data[i + 3] = Math.round((v / 255) * 255);
+    }
+    tctx.putImageData(img, 0, 0);
+    grainCache.set(key, tile);
+  }
+  return ctx.createPattern(tile, 'repeat');
+}
+
+/* ── 工具函数 ──────────────────────────────────────────────────────── */
+
+function countChars(text) {
+  const cleaned = text
+    .replace(/^#{1,3}\s+/gm, '')
+    .replace(/^>\s?/gm, '')
+    .replace(/^[-*]{3,}$/gm, '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/\s+/g, '');
+  if (!cleaned) return 0;
+  if (graphemeSegmenter) {
+    let n = 0;
+    for (const _ of graphemeSegmenter.segment(cleaned)) n++;
+    return n;
+  }
+  return Array.from(cleaned).length;
+}
+
+function runTransition(update) {
+  if (typeof document.startViewTransition === 'function' && !reduceMotion()) {
+    document.startViewTransition(update);
+  } else {
+    update();
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const toBlob = (cv, type, q) => new Promise((r) => cv.toBlob(r, type, q));
+
+/* ── 出版字体按需预热 ─────────────────────────────────────────────── */
+
+function warmFonts(fontChoice) {
+  if (!document.fonts?.load) return;
+  const targets = [];
+  if (fontChoice === 'song' || fontChoice === 'mix') {
+    targets.push('400 41px "Noto Serif SC"', '600 64px "Noto Serif SC"');
+  }
+  if (fontChoice === 'kai') {
+    targets.push('400 41px "LXGW WenKai Screen"');
+  }
+  if (!targets.length) return;
+  Promise.all(targets.map((f) => document.fonts.load(f).catch(() => {}))).then(() => {
+    render();
+  });
+}
+
+if (document.fonts) {
+  document.fonts.ready.then(() => render());
+  document.fonts.addEventListener?.('loadingdone', () => render());
+}
+
+/* ── 原生 Popover API 提示条 ──────────────────────────────────────── */
+
+let toastTimer = null;
+let toastHandler = null;
+
+function hideToast() {
+  clearTimeout(toastTimer);
+  toastHandler = null;
+  if (typeof el.toast.hidePopover === 'function') {
+    try { el.toast.hidePopover(); } catch {}
+  } else {
+    el.toast.hidden = true;
+  }
+}
+
+function showToast(message, { actionLabel = '', onAction = null, duration = 2600 } = {}) {
+  clearTimeout(toastTimer);
+  el.toastMsg.textContent = message;
+
+  if (actionLabel && onAction) {
+    el.toastAction.textContent = actionLabel;
+    el.toastAction.hidden = false;
+    toastHandler = onAction;
+  } else {
+    el.toastAction.hidden = true;
+    toastHandler = null;
+  }
+
+  if (typeof el.toast.showPopover === 'function') {
+    try { el.toast.showPopover(); } catch {}
+  } else {
+    el.toast.hidden = false;
+  }
+
+  toastTimer = setTimeout(hideToast, duration);
+}
+
+el.toastAction.addEventListener('click', () => {
+  const fn = toastHandler;
+  hideToast();
+  fn?.();
+});
+
+/* ── 界面明暗切换 ──────────────────────────────────────────────────── */
+
+function applyTheme(theme) {
+  const valid = theme === 'light' || theme === 'dark' ? theme : 'auto';
+  if (valid === 'auto') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', valid);
+
+  el.themeSwitch.querySelectorAll('button').forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.theme === valid));
+  });
+
+  try { localStorage.setItem(THEME_KEY, valid); } catch {}
+}
+
+el.themeSwitch.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-theme]');
+  if (!btn) return;
+  runTransition(() => applyTheme(btn.dataset.theme));
+});
+
+/* ── 题图载入（选择 / 拖拽 / 直接粘贴） ───────────────────────────── */
+
+function loadCoverFile(file) {
+  if (!file || !file.type.startsWith('image/')) {
+    showToast('请选一张图片文件');
+    return;
+  }
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    if (cover.url) URL.revokeObjectURL(cover.url);
+    cover.img = img;
+    cover.url = url;
+    el.coverThumb.src = url;
+    el.coverDrop.hidden = true;
+    el.coverBox.hidden = false;
+    render();
+    showToast('题图已加上');
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+    showToast('这张图读不出来，换一张试试');
+  };
+  img.src = url;
+}
+
+function removeCover() {
+  if (cover.url) URL.revokeObjectURL(cover.url);
+  cover.img = null;
+  cover.url = null;
+  el.coverThumb.removeAttribute('src');
+  el.coverInput.value = '';
+  el.coverBox.hidden = true;
+  el.coverDrop.hidden = false;
+  render();
+}
+
+el.coverDrop.addEventListener('click', () => el.coverInput.click());
+el.coverDrop.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    el.coverInput.click();
+  }
+});
+el.coverInput.addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  if (file) loadCoverFile(file);
+});
+el.coverRemove.addEventListener('click', () => {
+  removeCover();
+  showToast('已移除题图');
+});
+
+for (const ev of ['dragenter', 'dragover']) {
+  el.coverDrop.addEventListener(ev, (e) => {
+    e.preventDefault();
+    el.coverDrop.classList.add('is-over');
+  });
+}
+for (const ev of ['dragleave', 'drop']) {
+  el.coverDrop.addEventListener(ev, (e) => {
+    e.preventDefault();
+    el.coverDrop.classList.remove('is-over');
+  });
+}
+el.coverDrop.addEventListener('drop', (e) => {
+  const file = e.dataTransfer?.files?.[0];
+  if (file) loadCoverFile(file);
+});
+
+// 支持直接 ⌘V / Ctrl+V 粘贴截图作为题图
+document.addEventListener('paste', (e) => {
+  const items = e.clipboardData?.items;
+  if (!items) return;
+  for (const item of items) {
+    if (item.type.startsWith('image/')) {
+      const file = item.getAsFile();
+      if (file) {
+        e.preventDefault();
+        loadCoverFile(file);
+        return;
+      }
+    }
+  }
+});
+
+/* ── 微排版：分词、标点挤压、盘古之白、轻字距与均衡断行 ──────────── */
+
+function parseRuns(text) {
+  const runs = [];
+  const re = /\*\*(.+?)\*\*/g;
+  let last = 0;
+  let m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) runs.push({ text: text.slice(last, m.index), bold: false });
+    runs.push({ text: m[1], bold: true });
     last = m.index + m[0].length;
   }
-  for (const ch of text.slice(last)) out.push(ch);
+  if (last < text.length) runs.push({ text: text.slice(last), bold: false });
+  return runs;
+}
+
+function tokenizeStyled(text) {
+  const out = [];
+  const atomicRe = /——|……|[A-Za-z0-9]+(?:['’\-.][A-Za-z0-9]+)*/g;
+  for (const run of parseRuns(text)) {
+    let last = 0;
+    let m;
+    atomicRe.lastIndex = 0;
+    while ((m = atomicRe.exec(run.text))) {
+      for (const ch of run.text.slice(last, m.index)) {
+        out.push({ text: ch, bold: run.bold });
+      }
+      out.push({ text: m[0], bold: run.bold });
+      last = m.index + m[0].length;
+    }
+    for (const ch of run.text.slice(last)) {
+      out.push({ text: ch, bold: run.bold });
+    }
+  }
   return out;
 }
 
-function wrap(text, maxW, indentW){
+function pairGap(prevText, currText, size, track) {
+  if (!prevText || !currText) return 0;
+
+  // 连续全角标点挤压，消除中文标点相邻产生的白洞
+  if (prevText.length === 1 && currText.length === 1) {
+    if (CLOSE_PUNC.has(prevText) && CLOSE_PUNC.has(currText)) {
+      return -Math.round(size * 0.36);
+    }
+    if (CLOSE_PUNC.has(prevText) && OPEN_PUNC.has(currText)) {
+      return -Math.round(size * 0.30);
+    }
+    if (OPEN_PUNC.has(prevText) && OPEN_PUNC.has(currText)) {
+      return -Math.round(size * 0.34);
+    }
+  }
+
+  // 盘古之白：中西文与数字之间自动留出 0.16em 呼吸间隙
+  const a = prevText[prevText.length - 1];
+  const b = currText[0];
+  if ((CJK_RE.test(a) && LATIN_RE.test(b)) || (LATIN_RE.test(a) && CJK_RE.test(b))) {
+    return Math.round(size * 0.16);
+  }
+
+  // 正常字符间加极轻微字距，避免 41px 汉字黏在一起
+  return track;
+}
+
+function setFont(ctx, weight, size, family) {
+  ctx.font = `${weight} ${size}px ${family}`;
+}
+
+function wrap(text, maxW, indentW, size, family, {
+  baseWeight = 400,
+  boldWeight = 600,
+  track = 0,
+  availOverride = null,
+} = {}) {
+  const rawTokens = tokenizeStyled(text);
   const lines = [];
-  let toks = [], w = 0, avail = maxW - indentW, indent = indentW;
+  let toks = [];
+  let w = 0;
+  let avail = maxW - indentW;
+  let indent = indentW;
 
-  const flush = () => { lines.push({ toks, w, indent, avail, last:false }); toks = []; w = 0; indent = 0; avail = maxW; };
+  const measureTok = (tok) => {
+    setFont(measurer, tok.bold ? boldWeight : baseWeight, size, family);
+    return measurer.measureText(tok.text).width;
+  };
 
-  for (const tok of tokenize(text)){
-    const tw = measurer.measureText(tok).width;
-    if (w + tw <= avail || toks.length === 0){ toks.push(tok); w += tw; continue; }
+  const flush = () => {
+    const finalAvail = availOverride != null ? availOverride - indent : avail;
+    lines.push({ toks, w, indent, avail: finalAvail, last: false });
+    toks = [];
+    w = 0;
+    indent = 0;
+    avail = maxW;
+  };
 
-    // 标点悬挂：句读跟着上一行走，不另起一行
-    if (tok.length === 1 && NO_HEAD.has(tok)){ toks.push(tok); w += tw; continue; }
+  for (const raw of rawTokens) {
+    const tw = measureTok(raw);
+    const prev = toks.length ? toks[toks.length - 1] : null;
+    const preGap = prev ? pairGap(prev.text, raw.text, size, track) : 0;
+
+    if (w + preGap + tw <= avail || toks.length === 0) {
+      toks.push({ ...raw, w: tw, preGap });
+      w += preGap + tw;
+      continue;
+    }
+
+    // 标点悬挂：句读不落到下一行开头
+    if (raw.text.length === 1 && NO_HEAD.has(raw.text)) {
+      const pGap = prev ? Math.min(0, pairGap(prev.text, raw.text, size, 0)) : 0;
+      toks.push({ ...raw, w: tw, preGap: pGap });
+      w += pGap + tw;
+      continue;
+    }
 
     // 开引号、开括号不留在行尾
     let carry = null;
     const tail = toks[toks.length - 1];
-    if (toks.length > 1 && tail.length === 1 && NO_TAIL.has(tail)){
-      carry = toks.pop(); w -= measurer.measureText(carry).width;
+    if (toks.length > 1 && tail.text.length === 1 && NO_TAIL.has(tail.text)) {
+      carry = toks.pop();
+      w -= carry.w + carry.preGap;
     }
     flush();
-    if (carry){ toks.push(carry); w += measurer.measureText(carry).width; }
-    toks.push(tok); w += tw;
+
+    if (carry) {
+      toks.push({ ...carry, preGap: 0 });
+      w += carry.w;
+      const gapAfterCarry = pairGap(carry.text, raw.text, size, track);
+      toks.push({ ...raw, w: tw, preGap: gapAfterCarry });
+      w += gapAfterCarry + tw;
+    } else {
+      toks.push({ ...raw, w: tw, preGap: 0 });
+      w += tw;
+    }
   }
+
   if (toks.length) flush();
   if (lines.length) lines[lines.length - 1].last = true;
   return lines;
 }
 
-/* ── 量 ─────────────────────────────────────────────── */
+// 标题均衡断行（类似 CSS text-wrap: balance），避免第二行孤零零掉两个字
+function wrapBalanced(text, maxW, size, family, opts) {
+  const base = wrap(text, maxW, 0, size, family, opts);
+  if (base.length <= 1) return base;
 
-function metrics(){
-  const size = SIZES[state.size];
-  const font = FONTS[state.font];
-  const st   = state.style;
+  const target = base.length;
+  let lo = Math.round(maxW * 0.52);
+  let hi = maxW;
+  while (lo < hi) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    if (wrap(text, mid, 0, size, family, opts).length <= target) hi = mid;
+    else lo = mid + 1;
+  }
+  return wrap(text, hi, 0, size, family, { ...opts, availOverride: maxW });
+}
 
+/* ── 版面度量、轻语法解析与分页 ────────────────────────────────────── */
+
+function metrics() {
+  const size = SIZES[state.size] || SIZES.m;
+  const st = state.style;
   const air = AIR[state.air] || AIR.mid;
+  const palette = PAPERS[state.paper] || PAPERS.white;
+
+  let bodyFont = FONT_FAMILIES.hei;
+  let titleFont = FONT_FAMILIES.hei;
+  if (state.font === 'song') {
+    bodyFont = FONT_FAMILIES.song;
+    titleFont = FONT_FAMILIES.song;
+  } else if (state.font === 'kai') {
+    bodyFont = FONT_FAMILIES.kai;
+    titleFont = FONT_FAMILIES.kai;
+  } else if (state.font === 'mix') {
+    bodyFont = FONT_FAMILIES.hei;
+    titleFont = FONT_FAMILIES.song;
+  }
+
+  const frameInset = st === 'letter' ? 42 : 0;
+  const extraPad = st === 'letter' ? 28 : 0;
+
+  const padX = air.padX + extraPad;
+  const padTop = air.padTop + (st === 'book' ? 30 : extraPad);
+  const padBottom = air.padBottom + extraPad;
+  const maxW = W - padX * 2;
+
+  // 边注版：左窄栏放小标题/眉标，右主栏排正文
+  const isMargin = st === 'margin';
+  const railW = isMargin ? 190 : 0;
+  const railGap = isMargin ? 38 : 0;
+  const bodyX = isMargin ? padX + railW + railGap : padX;
+  const bodyW = isMargin ? maxW - railW - railGap : maxW;
+
   const m = {
-    st, size, font,
-    padX  : air.padX,
-    padTop: air.padTop,
-    padBottom: air.padBottom,
-    maxW  : W - air.padX * 2,
-    lh    : Math.round(size * air.lh),
-    fSize : Math.round(size * 0.56),
-    gap   : Math.round(size * (state.indent ? air.para * 0.55 : air.para)),
+    st, size, bodyFont, titleFont, palette, frameInset,
+    padX, padTop, padBottom, maxW,
+    isMargin, railW, railGap, bodyX, bodyW,
+    track: Math.max(1, Math.round(size * 0.032)),
+    titleTrack: st === 'book' ? Math.round(size * 0.095) : Math.round(size * 0.042),
+    lh: Math.round(size * air.lh),
+    qSize: Math.round(size * 0.93),
+    qLh: Math.round(size * 0.93 * Math.max(1.70, air.lh - 0.08)),
+    qIndent: Math.round(size * 0.92),
+    subSize: isMargin ? Math.round(size * 0.78) : Math.round(size * 1.16),
+    subLh: isMargin ? Math.round(size * 0.78 * 1.52) : Math.round(size * 1.16 * 1.48),
+    fSize: Math.round(size * 0.54),
+    gap: Math.round(size * (state.indent ? air.para * 0.56 : air.para)),
     indentW: state.indent ? size * 2 : 0,
   };
-  m.footH = m.fSize + 40;
 
-  // 标题：每种版式的字号和行距各不一样
-  m.tSize = st === 'oversize' ? Math.round(size * 2.15) : Math.round(size * 1.56);
-  m.tLh   = st === 'oversize' ? Math.round(m.tSize * 1.32) : Math.round(m.tSize * 1.46);
+  m.footH = m.fSize + 52;
+  m.runHeadH = state.title.trim() ? m.fSize + 44 : 0;
+
+  if (st === 'oversize') {
+    m.tSize = Math.round(size * 2.12);
+    m.tLh = Math.round(m.tSize * 1.28);
+  } else if (st === 'book') {
+    m.tSize = Math.round(size * 1.60);
+    m.tLh = Math.round(m.tSize * 1.48);
+  } else if (st === 'margin') {
+    m.tSize = Math.round(size * 1.48);
+    m.tLh = Math.round(m.tSize * 1.42);
+  } else {
+    m.tSize = Math.round(size * 1.52);
+    m.tLh = Math.round(m.tSize * 1.44);
+  }
+
   return m;
 }
 
-function buildBlocks(m){
+function calcCoverHeight(m) {
+  if (!cover.img) return 0;
+  const imgW = m.maxW;
+  let imgH;
+  if (state.coverRatio === '16:9') {
+    imgH = Math.round(imgW * 9 / 16);
+  } else if (state.coverRatio === 'auto') {
+    const natRatio = cover.img.naturalHeight / Math.max(1, cover.img.naturalWidth);
+    imgH = Math.round(imgW * Math.min(1.15, Math.max(0.42, natRatio)));
+  } else {
+    imgH = Math.round(imgW * 2 / 3);
+  }
+  const cap = state.coverCaption.trim();
+  const capH = cap ? m.fSize + 22 : 0;
+  return { imgW, imgH, cap, capH, totalH: imgH + capH + Math.round(m.size * 1.15) };
+}
+
+function buildBlocks(m) {
   const blocks = [];
   const title = state.title.trim();
+  const kicker = state.kicker.trim();
+  const sign = state.sign.trim();
 
-  if (title){
-    measurer.font = `600 ${m.tSize}px ${m.font}`;
-    const lines = wrap(title, m.maxW, 0);
-    const above = m.st === 'masthead' ? (state.sign.trim() ? m.fSize + 22 : 4)
-                : m.st === 'redbar'  ? Math.round(m.size * 0.92) : 0;
-    const below = m.st === 'oversize' ? Math.round(m.size * 1.85) : Math.round(m.size * 1.5);
-    blocks.push({ kind:'title', style:m.st, lines, above,
-                  h: above + lines.length * m.tLh + below });
+  if (cover.img) {
+    const cvMeta = calcCoverHeight(m);
+    blocks.push({ kind: 'cover', ...cvMeta, h: cvMeta.totalH });
   }
 
-  measurer.font = `${m.size}px ${m.font}`;
-  for (const p of state.body.split(/\n+/).map(s => s.trim()).filter(Boolean)){
-    blocks.push({ kind:'para', lines: wrap(p, m.maxW, m.indentW) });
+  if (title) {
+    const titleMaxW = m.isMargin ? m.bodyW : m.maxW;
+    const lines = wrapBalanced(title, titleMaxW, m.tSize, m.titleFont, {
+      baseWeight: 600,
+      boldWeight: 700,
+      track: m.titleTrack,
+    });
+    let above = 0;
+    let below = Math.round(m.size * 1.5);
+
+    if (m.st === 'redbar') {
+      above = kicker ? m.fSize + Math.round(m.size * 1.05) : Math.round(m.size * 0.92);
+      below = Math.round(m.size * 1.5);
+    } else if (m.st === 'masthead') {
+      above = (sign || kicker) ? m.fSize + 38 : 24;
+      below = Math.round(m.size * 1.5);
+    } else if (m.st === 'book') {
+      above = kicker ? m.fSize + Math.round(m.size * 0.95) : Math.round(m.size * 0.45);
+      below = sign ? Math.round(m.size * 2.5) : Math.round(m.size * 1.95);
+    } else if (m.st === 'letter') {
+      above = kicker ? m.fSize + Math.round(m.size * 0.72) : Math.round(m.size * 0.25);
+      below = Math.round(m.size * 1.6);
+    } else if (m.st === 'margin') {
+      above = Math.round(m.size * 0.2);
+      below = Math.round(m.size * 1.55);
+    } else if (m.st === 'oversize') {
+      above = kicker ? m.fSize + Math.round(m.size * 0.7) : 0;
+      below = Math.round(m.size * 1.9);
+    }
+
+    blocks.push({
+      kind: 'title',
+      style: m.st,
+      lines,
+      above,
+      below,
+      h: above + lines.length * m.tLh + below,
+    });
   }
+
+  // 解析正文：支持 ## 小标题、> 引文、--- 分隔线、**加粗**
+  // 出版惯例：标题 / 小标题 / 分隔线后的第一段顶格排，从第二段才首行缩进
+  const rawLines = state.body.split('\n');
+  let quoteBuf = [];
+  let afterHeading = Boolean(title);
+
+  const flushQuote = () => {
+    if (!quoteBuf.length) return;
+    const text = quoteBuf.join(' ');
+    const lines = wrap(text, m.bodyW - m.qIndent - 12, 0, m.qSize, m.bodyFont, { track: m.track });
+    blocks.push({ kind: 'quote', lines });
+    quoteBuf = [];
+    afterHeading = false;
+  };
+
+  for (const raw of rawLines) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      flushQuote();
+      continue;
+    }
+
+    if (/^>\s?/.test(trimmed)) {
+      const content = trimmed.replace(/^>\s?/, '').trim();
+      if (content) quoteBuf.push(content);
+      continue;
+    }
+
+    flushQuote();
+
+    if (/^([-*_])\1{2,}$/.test(trimmed)) {
+      blocks.push({ kind: 'hr', h: Math.round(m.lh * 1.35) });
+      afterHeading = true;
+      continue;
+    }
+
+    const headMatch = trimmed.match(/^#{1,3}\s+(.+)$/);
+    if (headMatch) {
+      const subMaxW = m.isMargin ? m.railW : m.bodyW;
+      const lines = wrap(headMatch[1].trim(), subMaxW, 0, m.subSize, m.titleFont, {
+        baseWeight: 600,
+        boldWeight: 700,
+        track: m.isMargin ? 1 : Math.round(m.size * 0.03),
+      });
+      blocks.push({ kind: 'subhead', lines });
+      afterHeading = true;
+      continue;
+    }
+
+    const useIndent = afterHeading ? 0 : m.indentW;
+    blocks.push({
+      kind: 'para',
+      lines: wrap(trimmed, m.bodyW, useIndent, m.size, m.bodyFont, { track: m.track }),
+    });
+    afterHeading = false;
+  }
+
+  flushQuote();
   return blocks;
 }
 
-/* ── 分页 ───────────────────────────────────────────── */
-
-function paginate(blocks, m, bottom){
+function paginate(blocks, m, bottom) {
   const pages = [];
-  let page = [], y = m.padTop;
-  const flush = () => { if (page.length) pages.push(page); page = []; y = m.padTop; };
+  let page = [];
+  let pageIndex = 0;
+  let y = m.padTop;
+  let pendingSideNote = null;
 
-  for (const b of blocks){
-    if (b.kind === 'title'){ page.push({ ...b, y }); y += b.h; continue; }
-    if (page.length) y += m.gap;
+  const startNextPage = () => {
+    if (page.length) pages.push(page);
+    page = [];
+    pageIndex++;
+    y = m.padTop + (pageIndex > 0 ? m.runHeadH : 0);
+  };
+
+  for (let bi = 0; bi < blocks.length; bi++) {
+    const b = blocks[bi];
+
+    if (b.kind === 'cover') {
+      page.push({ ...b, y });
+      y += b.h;
+      continue;
+    }
+
+    if (b.kind === 'title') {
+      if (bottom - y < b.h + m.lh && page.length && page.some((it) => it.kind !== 'cover')) {
+        startNextPage();
+      }
+      page.push({ ...b, y });
+      y += b.h;
+      continue;
+    }
+
+    if (b.kind === 'hr') {
+      if (pendingSideNote) {
+        page.push({ kind: 'subhead', lines: pendingSideNote.lines, y, h: pendingSideNote.h, inRail: true });
+        y += pendingSideNote.h + m.gap;
+        pendingSideNote = null;
+      }
+      if (page.length) y += Math.round(m.gap * 0.5);
+      if (bottom - y < b.h + m.lh && page.length) startNextPage();
+      page.push({ kind: 'hr', y, h: b.h });
+      y += b.h;
+      continue;
+    }
+
+    if (b.kind === 'subhead') {
+      const subH = b.lines.length * m.subLh + Math.round(m.size * 0.36);
+
+      // 边注版：把小标题挂在下一段首行对应的左侧边栏里
+      if (m.isMargin) {
+        const next = blocks[bi + 1];
+        if (next && (next.kind === 'para' || next.kind === 'quote')) {
+          pendingSideNote = { lines: b.lines, h: subH };
+          continue;
+        }
+      }
+
+      const topSpace = page.length ? Math.round(m.lh * 0.72) : 0;
+      if (bottom - (y + topSpace) < subH + m.lh * 1.4 && page.length) {
+        startNextPage();
+      } else {
+        y += topSpace;
+      }
+      page.push({ kind: 'subhead', lines: b.lines, y, h: subH, inRail: m.isMargin });
+      y += subH;
+      continue;
+    }
+
+    if (b.kind === 'quote') {
+      const topSpace = page.length ? Math.round(m.gap * (pendingSideNote ? 1.45 : 1.05)) : 0;
+      const padV = Math.round(m.qSize * 0.32);
+      const qH = b.lines.length * m.qLh + padV * 2;
+      const needH = Math.max(Math.min(qH, m.qLh * 2 + padV), pendingSideNote ? pendingSideNote.h : 0);
+
+      if (bottom - (y + topSpace) < needH && page.length) {
+        startNextPage();
+      } else {
+        y += topSpace;
+      }
+
+      if (pendingSideNote) {
+        page.push({ kind: 'subhead', lines: pendingSideNote.lines, y: y + padV, h: pendingSideNote.h, inRail: true });
+        pendingSideNote = null;
+      }
+
+      if (bottom - y >= qH) {
+        page.push({ kind: 'quote', lines: b.lines, y, h: qH, padV });
+        y += qH + Math.round(m.gap * 0.45);
+      } else {
+        let seg = [];
+        let segStartY = y;
+        const commitSeg = () => {
+          if (!seg.length) return;
+          const sh = seg.length * m.qLh + padV * 2;
+          page.push({ kind: 'quote', lines: seg, y: segStartY, h: sh, padV });
+          y = segStartY + sh;
+          seg = [];
+        };
+        for (const ln of b.lines) {
+          const nextH = (seg.length + 1) * m.qLh + padV * 2;
+          if (bottom - segStartY < nextH && (seg.length || page.length)) {
+            commitSeg();
+            startNextPage();
+            segStartY = y;
+          }
+          seg.push(ln);
+        }
+        commitSeg();
+        y += Math.round(m.gap * 0.45);
+      }
+      continue;
+    }
+
+    // 普通段落
+    const extraBreak = pendingSideNote && page.length ? Math.round(m.lh * 0.55) : 0;
+    if (page.length) y += m.gap + extraBreak;
+
     const n = b.lines.length;
-    for (let i = 0; i < n; i++){
-      // 段首孤行、段尾寡行都不要
-      const need = ((i === 0 && n > 1) || i === n - 2) ? m.lh * 2 : m.lh;
-      if (bottom - y < need && page.length) flush();
-      page.push({ kind:'line', line:b.lines[i], y });
+    for (let i = 0; i < n; i++) {
+      let need = ((i === 0 && n > 1) || i === n - 2) ? m.lh * 2 : m.lh;
+      if (i === 0 && pendingSideNote) need = Math.max(need, pendingSideNote.h);
+      if (bottom - y < need && page.length) startNextPage();
+
+      if (i === 0 && pendingSideNote) {
+        page.push({ kind: 'subhead', lines: pendingSideNote.lines, y, h: pendingSideNote.h, inRail: true });
+        pendingSideNote = null;
+      }
+
+      page.push({ kind: 'line', line: b.lines[i], y });
       y += m.lh;
     }
   }
-  flush();
+
+  if (pendingSideNote) {
+    if (bottom - y < pendingSideNote.h && page.length) startNextPage();
+    page.push({ kind: 'subhead', lines: pendingSideNote.lines, y, h: pendingSideNote.h, inRail: true });
+  }
+
+  if (page.length) pages.push(page);
   return pages;
 }
 
-function contentBottom(items, m){
+function contentBottom(items, m) {
   let end = m.padTop;
-  for (const it of items){
-    end = Math.max(end, it.kind === 'title' ? it.y + it.h - Math.round(m.size * 0.8) : it.y + m.lh);
+  for (const it of items) {
+    if (it.kind === 'title') end = Math.max(end, it.y + it.h - Math.round(m.size * 0.7));
+    else if (it.kind === 'cover' || it.kind === 'quote' || it.kind === 'subhead' || it.kind === 'hr') {
+      end = Math.max(end, it.y + it.h);
+    } else {
+      end = Math.max(end, it.y + m.lh);
+    }
   }
   return end;
 }
 
-function layout(){
+function layout() {
   const m = metrics();
   const blocks = buildBlocks(m);
-  if (!blocks.length) return { pages:[], m };
+  if (!blocks.length) return { pages: [], m };
 
   const chrome = m.footH + m.padBottom;
   const roomMax = Math.max(MIN_H, state.height) - chrome;
   const n = paginate(blocks, m, roomMax).length;
 
-  // 页数不变的前提下，每页少装一点 —— 这样几张的疏密才匀，
-  // 不会第一张塞满、最后一张只剩两行。
-  let lo = m.padTop + m.lh, hi = roomMax;
-  while (lo < hi){
+  let lo = m.padTop + m.lh;
+  let hi = roomMax;
+  while (lo < hi) {
     const mid = lo + Math.floor((hi - lo) / 2);
-    if (paginate(blocks, m, mid).length <= n) hi = mid; else lo = mid + 1;
+    if (paginate(blocks, m, mid).length <= n) hi = mid;
+    else lo = mid + 1;
   }
+
   let sheets = paginate(blocks, m, hi);
   if (sheets.length > n) sheets = paginate(blocks, m, roomMax);
 
-  // 页高：装得下就行，但不能低于 MIN_H，否则微博要压
   const H = Math.max(MIN_H, hi + chrome);
-  const pages = sheets.map(items => ({ items, h:H }));
+  const pages = sheets.map((items) => ({ items, h: H }));
 
-  // 末页收尾点个小菱形
   const tail = pages[pages.length - 1];
-  const markY = contentBottom(tail.items, m) + Math.round(m.size * 1.3);
-  if (markY + Math.round(m.size * 0.6) + chrome <= H) tail.items.push({ kind:'mark', y:markY });
+  const markY = contentBottom(tail.items, m) + Math.round(m.size * 1.45);
+  if (markY + Math.round(m.size * 0.7) + chrome <= H) {
+    tail.items.push({ kind: 'mark', y: markY });
+  }
 
-  // 富余的留白一律留在下面。往下推过内容，标题上面就空出一片，很难看
   return { pages, m };
 }
 
-/* ── 画 ─────────────────────────────────────────────── */
+/* ── Canvas 精细绘制 ───────────────────────────────────────────────── */
 
-function drawLine(ctx, line, y, m){
+function drawStyledLine(ctx, line, x0, y, size, family, {
+  baseWeight = 400,
+  boldWeight = 600,
+  justify = true,
+  align = 'left',
+} = {}) {
   const gapW = line.avail - line.w;
-  // 中间的行两端对齐，末行保持自然长度
-  if (!line.last && line.toks.length > 1 && gapW > 0.5 && gapW < line.avail * 0.2){
-    const extra = gapW / (line.toks.length - 1);
-    let cx = m.padX + line.indent;
-    for (const t of line.toks){ ctx.fillText(t, cx, y); cx += ctx.measureText(t).width + extra; }
-  } else {
-    ctx.fillText(line.toks.join(''), m.padX + line.indent, y);
+  const canJustify = justify && !line.last && line.toks.length > 1 && gapW > 0.5 && gapW < line.avail * 0.22;
+  const extra = canJustify ? gapW / (line.toks.length - 1) : 0;
+
+  // 行首是开引号/书名号时做轻微视觉悬挂，保证左侧文字边缘笔直
+  const firstTok = line.toks[0]?.text;
+  const opticalShift = (align === 'left' && line.indent === 0 && firstTok?.length === 1 && OPEN_PUNC.has(firstTok))
+    ? -Math.round(size * 0.22)
+    : 0;
+
+  let cx = x0 + line.indent + opticalShift;
+  if (align === 'center') {
+    cx = x0 + (line.avail - line.w) / 2;
+  }
+
+  for (let i = 0; i < line.toks.length; i++) {
+    const tok = line.toks[i];
+    if (i > 0) cx += tok.preGap;
+    setFont(ctx, tok.bold ? boldWeight : baseWeight, size, family);
+    ctx.fillText(tok.text, cx, y);
+    cx += tok.w + (i < line.toks.length - 1 ? extra : 0);
   }
 }
 
-function drawTitle(ctx, it, m){
-  const sign = state.sign.trim();
+function drawCover(ctx, it, m) {
+  const { palette } = m;
+  const img = cover.img;
+  if (!img) return;
 
+  const dx = m.padX;
+  const dy = it.y;
+  const dw = it.imgW;
+  const dh = it.imgH;
+
+  // 居中裁切（object-fit: cover）
+  const srcRatio = img.naturalWidth / Math.max(1, img.naturalHeight);
+  const dstRatio = dw / Math.max(1, dh);
+  let sx = 0, sy = 0, sw = img.naturalWidth, sh = img.naturalHeight;
+  if (srcRatio > dstRatio) {
+    sw = img.naturalHeight * dstRatio;
+    sx = (img.naturalWidth - sw) / 2;
+  } else {
+    sh = img.naturalWidth / dstRatio;
+    sy = (img.naturalHeight - sh) / 2;
+  }
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+  // 极细 1px 内边线，避免浅色边缘照片融进白纸里
+  ctx.strokeStyle = palette.dark ? 'rgba(255,255,255,0.12)' : 'rgba(20,18,14,0.09)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(dx + 0.5, dy + 0.5, dw - 1, dh - 1);
+  ctx.restore();
+
+  if (it.cap) {
+    setFont(ctx, 400, Math.round(m.fSize * 0.94), FONT_FAMILIES.hei);
+    ctx.fillStyle = palette.sub;
+    const capY = dy + dh + m.fSize + 10;
+    if (m.st === 'book') {
+      const cw = ctx.measureText(it.cap).width;
+      ctx.fillText(it.cap, (W - cw) / 2, capY);
+    } else {
+      ctx.fillText(it.cap, dx, capY);
+    }
+  }
+}
+
+function drawTitle(ctx, it, m) {
+  const { palette } = m;
+  const sign = state.sign.trim();
+  const kicker = state.kicker.trim();
   const top = it.y + it.above;
 
-  if (it.style === 'redbar'){
-    ctx.fillStyle = C.red;
-    ctx.fillRect(m.padX, it.y + 2, Math.round(m.size * 1.9), 4);
-  }
-  if (it.style === 'masthead'){
-    if (sign){
-      ctx.fillStyle = C.sub;
-      ctx.font = `${m.fSize}px ${FONTS.hei}`;
-      const w = ctx.measureText(sign).width;
-      ctx.fillText(sign, m.padX + m.maxW - w, top - 16);
+  if (it.style === 'redbar') {
+    ctx.fillStyle = palette.accent;
+    ctx.fillRect(m.padX, it.y + 2, Math.round(m.size * 2.0), 4);
+    if (kicker) {
+      setFont(ctx, 400, m.fSize, FONT_FAMILIES.hei);
+      ctx.fillStyle = palette.sub;
+      ctx.fillText(kicker, m.padX, it.y + m.fSize + 24);
     }
-    ctx.fillStyle = C.ink;
-    ctx.fillRect(m.padX, top - 2, m.maxW, 2);
   }
-  ctx.fillStyle = C.ink;
-  ctx.font = `600 ${m.tSize}px ${m.font}`;
-  it.lines.forEach((ln, i) => ctx.fillText(ln.toks.join(''), m.padX, top + m.tLh * (i + 0.8)));
+
+  if (it.style === 'masthead') {
+    setFont(ctx, 400, m.fSize, FONT_FAMILIES.hei);
+    ctx.fillStyle = palette.sub;
+    if (kicker) ctx.fillText(kicker, m.padX, top - 24);
+    if (sign) {
+      const w = ctx.measureText(sign).width;
+      ctx.fillText(sign, m.padX + m.maxW - w, top - 24);
+    }
+    ctx.fillStyle = palette.rule;
+    ctx.fillRect(m.padX, top - 11, m.maxW, 2.5);
+    ctx.fillStyle = palette.hair;
+    ctx.fillRect(m.padX, top - 3.5, m.maxW, 1);
+  }
+
+  if (it.style === 'book' && kicker) {
+    setFont(ctx, 400, m.fSize, m.titleFont);
+    ctx.fillStyle = palette.sub;
+    const kw = ctx.measureText(kicker).width;
+    ctx.fillText(kicker, (W - kw) / 2, it.y + m.fSize + 4);
+  }
+
+  if ((it.style === 'letter' || it.style === 'oversize') && kicker) {
+    setFont(ctx, 400, m.fSize, FONT_FAMILIES.hei);
+    ctx.fillStyle = palette.sub;
+    ctx.fillText(kicker, m.padX, it.y + m.fSize + 2);
+  }
+
+  if (it.style === 'margin' && kicker) {
+    setFont(ctx, 400, m.fSize, FONT_FAMILIES.hei);
+    ctx.fillStyle = palette.sub;
+    const kLines = wrap(kicker, m.railW, 0, m.fSize, FONT_FAMILIES.hei);
+    kLines.forEach((ln, i) => {
+      drawStyledLine(ctx, ln, m.padX, top + Math.round(m.tLh * 0.56) + i * Math.round(m.fSize * 1.5), m.fSize, FONT_FAMILIES.hei, {
+        justify: false,
+      });
+    });
+  }
+
+  // 绘制标题文字
+  ctx.fillStyle = palette.ink;
+  const isCentered = it.style === 'book';
+  const titleX = it.style === 'margin' ? m.bodyX : m.padX;
+  it.lines.forEach((ln, i) => {
+    drawStyledLine(ctx, ln, titleX, top + m.tLh * (i + 0.8), m.tSize, m.titleFont, {
+      baseWeight: 600,
+      boldWeight: 700,
+      justify: false,
+      align: isCentered ? 'center' : 'left',
+    });
+  });
+
+  const titleBottomY = top + it.lines.length * m.tLh;
+
+  if (it.style === 'book') {
+    if (sign) {
+      setFont(ctx, 400, m.fSize, m.titleFont);
+      ctx.fillStyle = palette.sub;
+      const sw = ctx.measureText(sign).width;
+      const sy = titleBottomY + Math.round(m.size * 0.92);
+      const cx = W / 2;
+      ctx.fillText(sign, cx - sw / 2, sy);
+      const ruleW = 28;
+      const ruleY = sy - Math.round(m.fSize * 0.34);
+      ctx.fillStyle = palette.hair;
+      ctx.fillRect(cx - sw / 2 - 18 - ruleW, ruleY, ruleW, 1);
+      ctx.fillRect(cx + sw / 2 + 18, ruleY, ruleW, 1);
+    } else {
+      ctx.fillStyle = palette.hair;
+      ctx.fillRect(W / 2 - 36, titleBottomY + Math.round(m.size * 0.85), 72, 1.5);
+    }
+  }
+
+  if (it.style === 'letter') {
+    ctx.fillStyle = palette.hair;
+    ctx.fillRect(m.padX, titleBottomY + Math.round(m.size * 0.62), m.maxW, 1);
+  }
+
+  if (it.style === 'margin') {
+    ctx.fillStyle = palette.rule;
+    ctx.fillRect(m.padX, titleBottomY + Math.round(m.size * 0.68), m.maxW, 1.5);
+  }
+
+  if (it.style === 'oversize') {
+    ctx.fillStyle = palette.rule;
+    ctx.fillRect(m.padX, titleBottomY + Math.round(m.size * 0.72), m.maxW, 1.5);
+  }
 }
 
-function render(){
+function drawRunningHeader(ctx, m) {
+  const title = state.title.trim();
+  if (!title) return;
+
+  const { palette } = m;
+  const hy = m.padTop + Math.round(m.fSize * 0.3);
+  const shortTitle = title.length > 22 ? `${title.slice(0, 22)}…` : title;
+
+  setFont(ctx, 400, Math.round(m.fSize * 0.92), m.titleFont);
+  ctx.fillStyle = palette.sub;
+
+  if (m.st === 'book') {
+    const tw = ctx.measureText(shortTitle).width;
+    ctx.fillText(shortTitle, (W - tw) / 2, hy);
+  } else {
+    ctx.fillText(shortTitle, m.padX, hy);
+  }
+
+  ctx.fillStyle = palette.hair;
+  ctx.fillRect(m.padX, hy + 16, m.maxW, 1);
+}
+
+function drawFooter(ctx, pg, idx, total, m) {
+  const { palette } = m;
+  const sign = state.sign.trim();
+  const footRuleY = pg.h - m.padBottom - Math.round(m.fSize * 0.95);
+  const fy = pg.h - m.padBottom + Math.round(m.fSize * 0.45);
+
+  if (m.st !== 'book' && (sign || total > 1)) {
+    ctx.fillStyle = palette.hair;
+    ctx.fillRect(m.padX, footRuleY, m.maxW, 1);
+  }
+
+  setFont(ctx, 400, m.fSize, m.st === 'book' ? m.titleFont : FONT_FAMILIES.hei);
+  ctx.fillStyle = palette.sub;
+
+  if (m.st === 'book') {
+    if (total > 1) {
+      const label = `—  ${String(idx + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}  —`;
+      const lw = ctx.measureText(label).width;
+      ctx.fillText(label, (W - lw) / 2, fy);
+    }
+    return;
+  }
+
+  if (sign && m.st !== 'masthead') {
+    let sx = m.isMargin ? m.bodyX : m.padX;
+    if (m.st === 'letter') {
+      const seal = Math.round(m.fSize * 0.46);
+      ctx.fillStyle = palette.accent;
+      ctx.fillRect(sx, fy - seal - Math.round(m.fSize * 0.14), seal, seal);
+      sx += seal + 12;
+      ctx.fillStyle = palette.sub;
+    }
+    ctx.fillText(sign, sx, fy);
+  }
+
+  if (total > 1) {
+    const label = m.st === 'oversize' || m.st === 'margin'
+      ? `${String(idx + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`
+      : `${idx + 1} / ${total}`;
+    ctx.fillText(label, W - m.padX - ctx.measureText(label).width, fy);
+  }
+}
+
+function drawColophon(ctx, y, m) {
+  const { palette } = m;
+  const cx = m.isMargin ? m.bodyX + 12 : W / 2;
+
+  if (m.st === 'book') {
+    ctx.fillStyle = palette.hair;
+    ctx.fillRect(cx - 56, y - 0.5, 36, 1);
+    ctx.fillRect(cx + 20, y - 0.5, 36, 1);
+    ctx.save();
+    ctx.translate(cx, y);
+    ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = palette.sub;
+    const d = Math.round(m.size * 0.14);
+    ctx.fillRect(-d, -d, d * 2, d * 2);
+    ctx.restore();
+    return;
+  }
+
+  if (m.st === 'letter' || m.st === 'margin') {
+    ctx.fillStyle = palette.accent;
+    const s = Math.round(m.size * 0.22);
+    ctx.fillRect(cx - s / 2, y - s / 2, s, s);
+    return;
+  }
+
+  ctx.save();
+  ctx.translate(cx, y);
+  ctx.rotate(Math.PI / 4);
+  ctx.fillStyle = palette.hair;
+  const d = Math.round(m.size * 0.18);
+  ctx.fillRect(-d, -d, d * 2, d * 2);
+  ctx.restore();
+}
+
+function render() {
   const { pages, m } = layout();
   const total = pages.length;
+  const { palette } = m;
   const out = [];
 
   pages.forEach((pg, idx) => {
     const cv = document.createElement('canvas');
-    cv.width = W; cv.height = pg.h;
+    cv.width = W;
+    cv.height = pg.h;
     const ctx = cv.getContext('2d');
     ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = C.bg;
-    ctx.fillRect(0, 0, W, pg.h);
 
-    for (const it of pg.items){
-      if (it.kind === 'title'){
+    // 纸面底色 + 极细纸张颗粒
+    ctx.fillStyle = palette.bg;
+    ctx.fillRect(0, 0, W, pg.h);
+    if (palette.grain > 0) {
+      ctx.save();
+      ctx.globalAlpha = palette.grain;
+      ctx.fillStyle = getGrainPattern(ctx, Boolean(palette.dark));
+      ctx.fillRect(0, 0, W, pg.h);
+      ctx.restore();
+    }
+
+    // 信笺版细线外框
+    if (m.st === 'letter') {
+      const ins = m.frameInset;
+      ctx.strokeStyle = palette.hair;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(ins + 0.5, ins + 0.5, W - ins * 2 - 1, pg.h - ins * 2 - 1);
+    }
+
+    // 续页眉题（第 2 张起）
+    if (idx > 0 && m.runHeadH > 0) {
+      drawRunningHeader(ctx, m);
+    }
+
+    for (const it of pg.items) {
+      if (it.kind === 'cover') {
+        drawCover(ctx, it, m);
+      } else if (it.kind === 'title') {
         drawTitle(ctx, it, m);
-      } else if (it.kind === 'mark'){
-        ctx.save();
-        ctx.translate(W / 2, it.y);
-        ctx.rotate(Math.PI / 4);
-        ctx.fillStyle = C.hair;
-        const d = Math.round(m.size * 0.19);
-        ctx.fillRect(-d, -d, d * 2, d * 2);
-        ctx.restore();
+      } else if (it.kind === 'subhead') {
+        if (it.inRail) {
+          // 边注版：小标题基线与右侧正文首行齐平，短红线利落落在字顶上方
+          const baseY = it.y + Math.round(m.lh * 0.76);
+          ctx.fillStyle = palette.accent;
+          ctx.fillRect(m.padX, baseY - m.subSize - 12, 22, 2.5);
+          ctx.fillStyle = palette.ink;
+          it.lines.forEach((ln, i) => {
+            drawStyledLine(ctx, ln, m.padX, baseY + i * m.subLh, m.subSize, m.titleFont, {
+              baseWeight: state.font === 'kai' ? 400 : 600,
+              boldWeight: 700,
+              justify: false,
+            });
+          });
+        } else {
+          ctx.fillStyle = palette.ink;
+          it.lines.forEach((ln, i) => {
+            drawStyledLine(ctx, ln, m.bodyX, it.y + m.subLh * (i + 0.78), m.subSize, m.titleFont, {
+              baseWeight: 600,
+              boldWeight: 700,
+              justify: false,
+              align: m.st === 'book' ? 'center' : 'left',
+            });
+          });
+        }
+      } else if (it.kind === 'quote') {
+        ctx.fillStyle = (m.st === 'redbar' || m.st === 'letter' || m.st === 'margin') ? palette.accent : palette.hair;
+        ctx.fillRect(m.bodyX + 2, it.y + it.padV * 0.4, 3, it.h - it.padV * 0.8);
+        ctx.fillStyle = palette.quote;
+        it.lines.forEach((ln, i) => {
+          drawStyledLine(ctx, ln, m.bodyX + m.qIndent, it.y + it.padV + m.qLh * (i + 0.76), m.qSize, m.bodyFont);
+        });
+      } else if (it.kind === 'hr') {
+        const cy = it.y + Math.round(it.h * 0.52);
+        const cx = m.isMargin ? m.bodyX + m.bodyW / 2 : W / 2;
+        ctx.fillStyle = palette.sub;
+        for (const dx of [-24, 0, 24]) {
+          ctx.beginPath();
+          ctx.arc(cx + dx, cy, 2.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (it.kind === 'mark') {
+        drawColophon(ctx, it.y, m);
       } else {
-        ctx.fillStyle = C.ink;
-        ctx.font = `${m.size}px ${m.font}`;
-        drawLine(ctx, it.line, it.y + m.lh * 0.76, m);
+        ctx.fillStyle = palette.ink;
+        drawStyledLine(ctx, it.line, m.bodyX, it.y + m.lh * 0.76, m.size, m.bodyFont);
       }
     }
 
-    // 页脚：落款在左，页码在右。刊头版的落款已经在题头上了
-    ctx.font = `${m.fSize}px ${FONTS.hei}`;
-    ctx.fillStyle = C.sub;
-    const fy = pg.h - m.padBottom + m.fSize * 0.4;
-    const sign = state.sign.trim();
-    if (sign && m.st !== 'masthead') ctx.fillText(sign, m.padX, fy);
-    if (total > 1){
-      const label = `${idx + 1} / ${total}`;
-      ctx.fillText(label, W - m.padX - ctx.measureText(label).width, fy);
-    }
+    drawFooter(ctx, pg, idx, total, m);
     out.push(cv);
   });
 
+  currentCanvases = out;
+  encodedResults = new Array(out.length).fill(null);
   paint(out);
   return out;
 }
 
-/* ── 摆出来 ─────────────────────────────────────────── */
+/* ── 预览渲染与体积检测 ────────────────────────────────────────────── */
 
-let sizeJob = 0;
+function updateActionLabels(n) {
+  el.save.disabled = n === 0;
+  el.save.textContent = n > 1 ? `下载全部（${n} 张）` : '下载';
+  const hasContent = Boolean(state.title.trim() || state.body.trim() || cover.img);
+  el.clear.hidden = !hasContent;
+}
 
-function paint(canvases){
+function paint(canvases) {
+  const wasEmpty = prevSheetCount === 0;
+  const oldCount = prevSheetCount;
+  prevSheetCount = canvases.length;
+
   el.sheets.replaceChildren();
+
   canvases.forEach((cv, i) => {
-    const box = document.createElement('div');
-    box.className = 'sheet';
-    const tag = document.createElement('span');
+    const idxLabel = String(i + 1).padStart(2, '0');
+
+    const fig = document.createElement('figure');
+    fig.className = 'sheet';
+    if (wasEmpty || i >= oldCount) {
+      fig.classList.add('is-entering');
+      fig.style.animationDelay = `${Math.min(i * 40, 140)}ms`;
+    }
+
+    const bar = document.createElement('figcaption');
+    bar.className = 'sheet-bar';
+
+    const tag = document.createElement('div');
     tag.className = 'tag';
-    tag.innerHTML = `<b>${String(i + 1).padStart(2, '0')}</b><i></i>`;
-    box.append(tag, cv);
-    el.sheets.append(box);
+
+    const num = document.createElement('b');
+    num.textContent = idxLabel;
+
+    const pill = document.createElement('span');
+    pill.className = 'size-pill';
+    pill.textContent = '算体积中…';
+
+    tag.append(num, pill);
+
+    const acts = document.createElement('div');
+    acts.className = 'sheet-acts';
+
+    const btnZoom = document.createElement('button');
+    btnZoom.type = 'button';
+    btnZoom.className = 'sheet-act';
+    btnZoom.textContent = '放大';
+    btnZoom.setAttribute('aria-label', `放大第 ${i + 1} 张`);
+    btnZoom.addEventListener('click', () => openLightbox(i));
+
+    const btnCopy = document.createElement('button');
+    btnCopy.type = 'button';
+    btnCopy.className = 'sheet-act';
+    btnCopy.textContent = '复制';
+    btnCopy.setAttribute('aria-label', `复制第 ${i + 1} 张`);
+    btnCopy.addEventListener('click', () => copySheet(i));
+
+    const btnSave = document.createElement('button');
+    btnSave.type = 'button';
+    btnSave.className = 'sheet-act';
+    btnSave.textContent = '保存';
+    btnSave.setAttribute('aria-label', `保存第 ${i + 1} 张`);
+    btnSave.addEventListener('click', () => downloadSingle(i));
+
+    acts.append(btnZoom, btnCopy, btnSave);
+    bar.append(tag, acts);
+
+    const frame = document.createElement('button');
+    frame.type = 'button';
+    frame.className = 'sheet-frame';
+    frame.setAttribute('aria-label', `查看第 ${i + 1} 张大图`);
+    frame.addEventListener('click', () => openLightbox(i));
+    frame.append(cv);
+
+    fig.append(bar, frame);
+    el.sheets.append(fig);
   });
 
   const n = canvases.length;
-  el.count.textContent = `${state.body.replace(/\s/g, '').length} 字`;
+  el.count.textContent = `${countChars(state.body)} 字`;
   el.pages.textContent = `${n} 张`;
   el.hint.hidden = n > 0;
-  el.save.disabled = n === 0;
+  updateActionLabels(n);
 
-  // 体积单独算：超过 500KB 微博会重新压一遍，得让人看得见
   const job = ++sizeJob;
-  if (n) setTimeout(async () => {
-    for (let i = 0; i < canvases.length; i++){
-      const { blob, ext } = await encode(canvases[i]);
+  if (!n) return;
+
+  setTimeout(async () => {
+    for (let i = 0; i < canvases.length; i++) {
+      const res = await encode(canvases[i]);
       if (job !== sizeJob) return;
-      const tag = el.sheets.children[i]?.querySelector('.tag');
-      if (!tag) return;
-      tag.querySelector('i').textContent = `${Math.round(blob.size / 1024)} KB · ${ext.toUpperCase()}`;
-      tag.classList.toggle('over', blob.size > SAFE_BYTES);
+      encodedResults[i] = res;
+
+      const sheetEl = el.sheets.children[i];
+      if (!sheetEl) return;
+      const tag = sheetEl.querySelector('.tag');
+      const pill = tag?.querySelector('.size-pill');
+      if (!pill) return;
+
+      const kb = Math.round(res.blob.size / 1024);
+      pill.textContent = `${kb} KB · ${res.ext.toUpperCase()} · ${canvases[i].width}×${canvases[i].height}`;
+
+      if (res.blob.size > SAFE_BYTES && !tag.querySelector('.warn-note')) {
+        const warn = document.createElement('span');
+        warn.className = 'warn-note';
+        warn.textContent = '超 500 KB，调短长度会更清晰';
+        tag.append(warn);
+      }
     }
-  }, 420);
+  }, 320);
 }
 
-/* ── 存 ─────────────────────────────────────────────── */
+/* ── 编码、单张复制与导出 ─────────────────────────────────────────── */
 
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-const toBlob = (cv, type, q) => new Promise(r => cv.toBlob(r, type, q));
-
-// 文字图 PNG 通常最省，但页面一长就会超过 500KB —— 超了微博会拿 70% 质量
-// 重压一遍，不如自己用高质量 JPG 压到线以下。
-async function encode(cv){
+async function encode(cv) {
   const png = await toBlob(cv, 'image/png');
-  if (png.size <= SAFE_BYTES) return { blob:png, ext:'png' };
-  for (const q of [0.94, 0.88, 0.8, 0.72]){
+  if (png.size <= SAFE_BYTES) return { blob: png, ext: 'png' };
+  for (const q of [0.94, 0.88, 0.82, 0.74, 0.68]) {
     const jpg = await toBlob(cv, 'image/jpeg', q);
-    if (jpg.size <= SAFE_BYTES) return { blob:jpg, ext:'jpg' };
+    if (jpg.size <= SAFE_BYTES) return { blob: jpg, ext: 'jpg' };
   }
-  const jpg = await toBlob(cv, 'image/jpeg', 0.72);
-  return jpg.size < png.size ? { blob:jpg, ext:'jpg' } : { blob:png, ext:'png' };
+  const jpg = await toBlob(cv, 'image/jpeg', 0.68);
+  return jpg.size < png.size ? { blob: jpg, ext: 'jpg' } : { blob: png, ext: 'png' };
 }
 
-async function download(){
-  const canvases = render();
-  if (!canvases.length) return;
-  const base = (state.title.trim() || '长图').replace(/[\\/:*?"<>|]/g, '').slice(0, 20);
+async function getEncoded(index) {
+  if (encodedResults[index]) return encodedResults[index];
+  const cv = currentCanvases[index];
+  if (!cv) return null;
+  const res = await encode(cv);
+  encodedResults[index] = res;
+  return res;
+}
+
+function fileBaseName() {
+  return (state.title.trim() || '长图').replace(/[\\/:*?"<>|]/g, '').slice(0, 24);
+}
+
+function triggerDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function downloadSingle(index) {
+  const res = await getEncoded(index);
+  if (!res) return;
+  const base = fileBaseName();
+  const name = currentCanvases.length > 1
+    ? `${base}-${String(index + 1).padStart(2, '0')}.${res.ext}`
+    : `${base}.${res.ext}`;
+  triggerDownload(res.blob, name);
+  showToast('已保存');
+}
+
+async function copySheet(index) {
+  const cv = currentCanvases[index];
+  if (!cv) return;
+  if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
+    showToast('这个浏览器不支持直接复制，点保存吧');
+    return;
+  }
+  try {
+    const png = await toBlob(cv, 'image/png');
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+    showToast('已复制，可以直接粘贴');
+  } catch {
+    showToast('没复制上，直接点保存吧');
+  }
+}
+
+async function downloadAll() {
+  if (!currentCanvases.length) return;
+  const total = currentCanvases.length;
+  const base = fileBaseName();
+
   el.save.disabled = true;
-  el.save.textContent = '正在导出…';
-
-  for (let i = 0; i < canvases.length; i++){
-    const { blob, ext } = await encode(canvases[i]);
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = canvases.length > 1 ? `${base}-${String(i + 1).padStart(2, '0')}.${ext}` : `${base}.${ext}`;
-    a.click();
-    URL.revokeObjectURL(url);
-    await sleep(260);
+  try {
+    for (let i = 0; i < total; i++) {
+      el.save.textContent = total > 1 ? `下载中（${i + 1}/${total}）…` : '下载中…';
+      const res = await getEncoded(i);
+      if (!res) continue;
+      const name = total > 1
+        ? `${base}-${String(i + 1).padStart(2, '0')}.${res.ext}`
+        : `${base}.${res.ext}`;
+      triggerDownload(res.blob, name);
+      if (i < total - 1) await sleep(260);
+    }
+    showToast(total > 1 ? `已下载 ${total} 张` : '已下载');
+  } finally {
+    updateActionLabels(currentCanvases.length);
   }
-  el.save.textContent = '下载全部';
-  el.save.disabled = false;
 }
 
-/* ── 连线 ───────────────────────────────────────────── */
+/* ── 原生 <dialog> 大图预览 ────────────────────────────────────────── */
 
-let timer;
-const schedule = () => { clearTimeout(timer); timer = setTimeout(() => { render(); store(); }, 160); };
+async function openLightbox(index) {
+  const cv = currentCanvases[index];
+  if (!cv) return;
 
-const KEYS = [['#style','style',String],['#font','font',String],['#size','size',String],
-              ['#air','air',String],['#height','height',Number],['#indent','indent',Number]];
+  lightboxIndex = index;
+  el.lbTitle.textContent = currentCanvases.length > 1
+    ? `${String(index + 1).padStart(2, '0')} / ${String(currentCanvases.length).padStart(2, '0')}`
+    : '01';
+  el.lbInfo.textContent = `${cv.width} × ${cv.height}`;
 
-function store(){
-  try { localStorage.setItem('longpic', JSON.stringify(state)); } catch {}
+  const res = await getEncoded(index);
+  if (res) {
+    const kb = Math.round(res.blob.size / 1024);
+    el.lbInfo.textContent = `${kb} KB · ${res.ext.toUpperCase()} · ${cv.width}×${cv.height}`;
+  }
+
+  if (lightboxUrl) URL.revokeObjectURL(lightboxUrl);
+  const blob = res?.blob || await toBlob(cv, 'image/png');
+  lightboxUrl = URL.createObjectURL(blob);
+
+  const img = document.createElement('img');
+  img.src = lightboxUrl;
+  img.alt = `第 ${index + 1} 张预览`;
+  el.lbBody.replaceChildren(img);
+
+  if (!el.lightbox.open) el.lightbox.showModal();
 }
 
-function restore(){
-  try { Object.assign(state, JSON.parse(localStorage.getItem('longpic') || '{}')); } catch {}
+el.lbClose.addEventListener('click', () => el.lightbox.close());
+el.lbCopy.addEventListener('click', () => { if (lightboxIndex >= 0) copySheet(lightboxIndex); });
+el.lbSave.addEventListener('click', () => { if (lightboxIndex >= 0) downloadSingle(lightboxIndex); });
+
+el.lightbox.addEventListener('click', (e) => {
+  if (e.target === el.lightbox) el.lightbox.close();
+});
+
+el.lightbox.addEventListener('close', () => {
+  lightboxIndex = -1;
+  if (lightboxUrl) {
+    URL.revokeObjectURL(lightboxUrl);
+    lightboxUrl = null;
+  }
+  el.lbBody.replaceChildren();
+});
+
+/* ── 状态持久化与交互绑定 ─────────────────────────────────────────── */
+
+let timer = null;
+
+function store() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    el.draftStatus.textContent = '已存本机';
+  } catch {
+    el.draftStatus.textContent = '存不下了';
+  }
+}
+
+function schedule() {
+  el.draftStatus.textContent = '保存中';
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    render();
+    store();
+  }, 150);
+}
+
+const OPTION_KEYS = [
+  ['#style', 'style', String],
+  ['#paper', 'paper', String],
+  ['#font', 'font', String],
+  ['#size', 'size', String],
+  ['#air', 'air', String],
+  ['#height', 'height', Number],
+  ['#indent', 'indent', Number],
+  ['#cover-ratio', 'coverRatio', String],
+];
+
+function syncStyleDesc() {
+  el.styleDesc.textContent = STYLE_DESCS[state.style] || STYLE_DESCS.redbar;
+}
+
+function restore() {
+  try {
+    const savedTheme = localStorage.getItem(THEME_KEY);
+    applyTheme(savedTheme || 'auto');
+  } catch {
+    applyTheme('auto');
+  }
+
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    Object.assign(state, saved);
+  } catch {}
+
   el.title.value = state.title;
-  el.body.value  = state.body;
-  el.sign.value  = state.sign;
-  // 存过的选项可能已经不在了（比如早先那些会被微博压的页高），退回默认那颗
-  for (const [id, key, cast] of KEYS){
-    const btns = [...$(id).querySelectorAll('button')];
-    const fallback = btns.find(b => b.classList.contains('on')) || btns[0];
-    const hit = btns.find(b => b.dataset.v === String(state[key])) || fallback;
+  el.body.value = state.body;
+  el.kicker.value = state.kicker || '';
+  el.sign.value = state.sign;
+  el.coverCaption.value = state.coverCaption || '';
+
+  for (const [sel, key, cast] of OPTION_KEYS) {
+    const group = $(sel);
+    if (!group) continue;
+    const btns = [...group.querySelectorAll('button')];
+    const fallback = btns.find((b) => b.getAttribute('aria-pressed') === 'true') || btns[0];
+    const hit = btns.find((b) => b.dataset.v === String(state[key])) || fallback;
     state[key] = cast(hit.dataset.v);
-    btns.forEach(b => b.classList.toggle('on', b === hit));
+    btns.forEach((b) => b.setAttribute('aria-pressed', String(b === hit)));
   }
+
+  syncStyleDesc();
+  warmFonts(state.font);
 }
 
-for (const [id, key, cast] of KEYS){
-  $(id).addEventListener('click', e => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    state[key] = cast(b.dataset.v);
-    $(id).querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+for (const [sel, key, cast] of OPTION_KEYS) {
+  const group = $(sel);
+  if (!group) continue;
+  group.addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    state[key] = cast(btn.dataset.v);
+    group.querySelectorAll('button').forEach((x) => {
+      x.setAttribute('aria-pressed', String(x === btn));
+    });
+    if (key === 'style') syncStyleDesc();
+    if (key === 'font') warmFonts(state.font);
     schedule();
   });
 }
 
-el.title.addEventListener('input', e => { state.title = e.target.value; schedule(); });
-el.body .addEventListener('input', e => { state.body  = e.target.value; schedule(); });
-el.sign .addEventListener('input', e => { state.sign  = e.target.value; schedule(); });
-el.save .addEventListener('click', download);
+el.title.addEventListener('input', (e) => { state.title = e.target.value; schedule(); });
+el.body.addEventListener('input', (e) => { state.body = e.target.value; schedule(); });
+el.kicker.addEventListener('input', (e) => { state.kicker = e.target.value; schedule(); });
+el.sign.addEventListener('input', (e) => { state.sign = e.target.value; schedule(); });
+el.coverCaption.addEventListener('input', (e) => { state.coverCaption = e.target.value; schedule(); });
+el.save.addEventListener('click', downloadAll);
 
-// 写 / 设置
-$('#tabs').addEventListener('click', e => {
-  const b = e.target.closest('button');
-  if (!b) return;
-  $('#tabs').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-  $('#panel-write').hidden = b.dataset.tab !== 'write';
-  $('#panel-set').hidden   = b.dataset.tab !== 'set';
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    if (!el.save.disabled) downloadAll();
+  }
 });
 
-// 示例：哈姆雷特第三幕第一场的独白。原文早已进入公有领域，
-// 中文是这里自己译的 —— 现成译本另有版权。
-$('#demo').addEventListener('click', () => {
-  state.title = '生存，还是毁灭';
-  state.body = [
-    '生存，还是毁灭，问题就在这里。默默忍受命运的暴击，还是挺身而出，与无边的苦难对抗，把它们一举扫平——哪一样更高贵？',
-    '死了；睡着了；就完了。要是睡一觉就能了结心头的创痛，了结这血肉之躯注定要承受的千百种煎熬，那正是求之不得的收场。',
-    '死了；睡着了。睡着了也许还会做梦——难就难在这里。我们卸下这身皮囊之后，那一场长眠里会来些什么梦，不能不叫人踌躇。就是这一点顾虑，让苦难活得那样长久。',
-    '否则谁愿意忍受人世的鞭挞与讥讽，压迫者的横暴，傲慢者的白眼，被轻慢的爱情的惨痛，法律的迁延，官吏的骄纵，还有小人一次次加在善良身上的欺凌？',
-    '只消一把小刀，就可以把自己了结干净。谁愿意扛着这样的重担，在疲惫的生命里流汗呻吟——若不是怕死后还有些什么，怕那个从没有一个旅人回来过的国土。',
-    '正是这份怯懦，让我们宁可忍受眼前的祸患，也不敢飞向那未知的痛苦。',
-    '思虑使我们都成了懦夫。决心本来的血色，被顾虑涂上一层病白；多少轰轰烈烈的大事，就在这一转念之间失了势头，再也称不上行动。',
-    '——且慢。美丽的奥菲莉娅！仙女，在你的祷告里，别忘了替我忏悔。',
-    '你要是既贞洁又美丽，那么你的贞洁最好不要跟你的美丽来往。美貌能把贞洁变成淫荡，贞洁却未必能把美貌感化成清白。从前这是件难事，现在世道给它做了证。',
-    '我从前爱过你。你不该信我的——我们这种人，纵然接上了德行的枝，也改不掉老根上的酸味。我并没有爱过你。',
-    '进尼姑庵去吧。何必生一堆罪人出来？我自己还算得上规矩，可数落起来，我竟宁愿母亲没有生下我。',
-  ].join('\n\n');
+/* ── ARIA Tabs 切换与键盘支持 ──────────────────────────────────────── */
+
+function activateTab(tabName) {
+  const tabs = [...el.tabs.querySelectorAll('[role="tab"]')];
+  tabs.forEach((t) => {
+    const active = t.dataset.tab === tabName;
+    t.setAttribute('aria-selected', String(active));
+    t.tabIndex = active ? 0 : -1;
+  });
+  el.panelWrite.hidden = tabName !== 'write';
+  el.panelSet.hidden = tabName !== 'set';
+}
+
+el.tabs.addEventListener('click', (e) => {
+  const btn = e.target.closest('[role="tab"]');
+  if (!btn) return;
+  activateTab(btn.dataset.tab);
+});
+
+el.tabs.addEventListener('keydown', (e) => {
+  const tabs = [...el.tabs.querySelectorAll('[role="tab"]')];
+  const idx = tabs.indexOf(document.activeElement);
+  if (idx < 0) return;
+  let next = idx;
+  if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length;
+  else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
+  else if (e.key === 'Home') next = 0;
+  else if (e.key === 'End') next = tabs.length - 1;
+  else return;
+
+  e.preventDefault();
+  tabs[next].focus();
+  activateTab(tabs[next].dataset.tab);
+});
+
+/* ── 示例填入 & 可撤销清空 ─────────────────────────────────────────── */
+
+const DEMO_TITLE = '生存，还是毁灭';
+const DEMO_KICKER = 'No. 01 · 剧场手记';
+const DEMO_SIGN = '《哈姆雷特》第三幕第一场';
+const DEMO_BODY = [
+  '> 生存，还是毁灭，问题就在这里。默默忍受命运的暴击，还是挺身而出，与无边的苦难对抗，把它们一举扫平——哪一样更高贵？',
+  '## 独白',
+  '死了；睡着了；就完了。要是睡一觉就能了结心头的创痛，了结这血肉之躯注定要承受的千百种煎熬，那正是求之不得的收场。',
+  '死了；睡着了。睡着了也许还会做梦——难就难在这里。我们卸下这身皮囊之后，那一场长眠里会来些什么梦，不能不叫人踌躇。就是这一点顾虑，让苦难活得那样长久。',
+  '否则谁愿意忍受人世的鞭挞与讥讽，压迫者的横暴，傲慢者的白眼，被轻慢的爱情的惨痛，法律的迁延，官吏的骄纵，还有小人一次次加在善良身上的欺凌？',
+  '只消一把小刀，就可以把自己了结干净。谁愿意扛着这样的重担，在疲惫的生命里流汗呻吟——若不是怕死后还有些什么，怕那个**从没有一个旅人回来过的国土**。',
+  '---',
+  '## 致奥菲莉娅',
+  '——且慢。美丽的奥菲莉娅！仙女，在你的祷告里，别忘了替我忏悔。',
+  '你要是既贞洁又美丽，那么你的贞洁最好不要跟你的美丽来往。美貌能把贞洁变成淫荡，贞洁却未必能把美貌感化成清白。从前这是件难事，现在世道给它做了证。',
+  '我从前爱过你。你不该信我的——我们这种人，纵然接上了德行的枝，也改不掉老根上的酸味。我并没有爱过你。',
+].join('\n\n');
+
+el.demo.addEventListener('click', () => {
+  const prev = { title: state.title, body: state.body, kicker: state.kicker, sign: state.sign };
+  const hadDraft = Boolean(prev.title.trim() || prev.body.trim());
+
+  state.title = DEMO_TITLE;
+  state.body = DEMO_BODY;
+  if (!state.kicker.trim()) state.kicker = DEMO_KICKER;
+  if (!state.sign.trim()) state.sign = DEMO_SIGN;
   el.title.value = state.title;
   el.body.value = state.body;
-  schedule();
+  el.kicker.value = state.kicker;
+  el.sign.value = state.sign;
+  activateTab('write');
+  render();
+  store();
+
+  showToast('已填入示例', hadDraft ? {
+    actionLabel: '恢复原稿',
+    duration: 4500,
+    onAction: () => {
+      state.title = prev.title;
+      state.body = prev.body;
+      state.kicker = prev.kicker;
+      state.sign = prev.sign;
+      el.title.value = state.title;
+      el.body.value = state.body;
+      el.kicker.value = state.kicker;
+      el.sign.value = state.sign;
+      render();
+      store();
+      showToast('已恢复');
+    },
+  } : {});
+});
+
+el.clear.addEventListener('click', () => {
+  const prev = { title: state.title, body: state.body, kicker: state.kicker, sign: state.sign };
+  state.title = '';
+  state.body = '';
+  el.title.value = '';
+  el.body.value = '';
+  if (cover.img) removeCover();
+  render();
+  store();
+
+  showToast('已清空', {
+    actionLabel: '撤销',
+    duration: 4500,
+    onAction: () => {
+      state.title = prev.title;
+      state.body = prev.body;
+      state.kicker = prev.kicker;
+      state.sign = prev.sign;
+      el.title.value = state.title;
+      el.body.value = state.body;
+      el.kicker.value = state.kicker;
+      el.sign.value = state.sign;
+      render();
+      store();
+      showToast('已恢复');
+    },
+  });
 });
 
 restore();
 render();
+})();

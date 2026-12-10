@@ -3,123 +3,247 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#F4F2ED">
-<meta name="description" content="把长文排成清晰的长图，自动分页，直接发微博。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F4F1EA" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141311" media="(prefers-color-scheme: dark)">
+<meta name="description" content="长文排成图片发微博，自动分页。">
+<meta property="og:title" content="长图">
+<meta property="og:description" content="长文排成图片发微博，自动分页，纯本地处理。">
+<meta property="og:type" content="website">
 <title>长图 · 长微博排版</title>
-<link rel="icon" href="./favicon.svg?v=4" type="image/svg+xml">
-<link rel="stylesheet" href="./styles.css?v=3">
+<link rel="icon" href="./favicon.svg?v=5" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-screen-webfont@1.7.0/style.css">
+<link rel="stylesheet" href="./styles.css?v=8">
 </head>
 <body>
+
+<a class="skip-link" href="#editor-main">跳到正文</a>
 
 <header class="top">
   <div class="brand">
     <svg class="logo" viewBox="0 0 12 12" aria-hidden="true">
-      <rect x="1.9" y="1.9" width="8.2" height="8.2" rx="1.1"
-            transform="rotate(45 6 6)" fill="#C0402A"/>
+      <rect x="1.9" y="1.9" width="8.2" height="8.2" rx="1.2"
+            transform="rotate(45 6 6)" fill="currentColor"/>
     </svg>
-    <h1>长图</h1>
+    <div class="brand-text">
+      <h1>长图</h1>
+      <p class="tagline">长文排图，发微博不糊</p>
+    </div>
+  </div>
+
+  <div class="top-tools">
+    <div class="theme-switch" id="theme-switch" role="group" aria-label="明暗">
+      <button type="button" data-theme="auto" aria-pressed="true">自动</button>
+      <button type="button" data-theme="light" aria-pressed="false">浅色</button>
+      <button type="button" data-theme="dark" aria-pressed="false">深色</button>
+    </div>
   </div>
 </header>
 
-<main class="app">
+<main class="app" id="editor-main">
 
-  <section class="pane card">
+  <section class="pane studio" aria-label="编辑与排版">
 
-    <nav class="tabs" id="tabs">
-      <button data-tab="write" class="on">写</button>
-      <button data-tab="set">设置</button>
-    </nav>
-
-    <div class="panel" id="panel-write">
-      <label class="field">
-        <span class="label">标题</span>
-        <input id="title" type="text" placeholder="似此星辰非昨夜" spellcheck="false">
-      </label>
-
-      <label class="field">
-        <span class="label">正文</span>
-        <textarea id="body" placeholder="空一行分段。粘贴进来就好，剩下的交给排版。" spellcheck="false"></textarea>
-      </label>
-
-      <p class="meta"><span id="count">0 字</span><i></i><span id="pages">0 张</span></p>
+    <div class="tabs" id="tabs" role="tablist" aria-label="切换面板">
+      <button type="button" role="tab" id="tab-write" data-tab="write"
+              aria-selected="true" aria-controls="panel-write" tabindex="0">正文</button>
+      <button type="button" role="tab" id="tab-set" data-tab="set"
+              aria-selected="false" aria-controls="panel-set" tabindex="-1">排版</button>
     </div>
 
-    <div class="panel opts" id="panel-set" hidden>
-      <div class="opt">
-        <span class="label">版式</span>
-        <div class="seg" id="style" role="group">
-          <button data-v="redbar" class="on">朱线</button>
-          <button data-v="masthead">刊头</button>
-          <button data-v="oversize">大字</button>
+    <div class="panel" id="panel-write" role="tabpanel" aria-labelledby="tab-write">
+      <div class="field">
+        <label class="label" for="title">标题</label>
+        <input id="title" type="text" placeholder="可留空" autocomplete="off" spellcheck="false">
+      </div>
+
+      <div class="field">
+        <span class="label">题图</span>
+        <input id="cover-input" type="file" accept="image/*" hidden>
+        <div id="cover-drop" class="cover-drop" role="button" tabindex="0" aria-label="添加题图">
+          <svg class="cover-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="14" rx="2"/>
+            <circle cx="8.5" cy="10" r="1.4"/>
+            <path d="M21 15l-4.5-4.5L9 18"/>
+          </svg>
+          <span>选一张图，也可以直接拖进来或粘贴</span>
+        </div>
+
+        <div id="cover-box" class="cover-box" hidden>
+          <div class="cover-head">
+            <img id="cover-thumb" class="cover-thumb" alt="已选题图">
+            <div class="cover-controls">
+              <div class="seg seg-compact" id="cover-ratio" role="group" aria-label="题图比例">
+                <button type="button" data-v="3:2" aria-pressed="true">3:2</button>
+                <button type="button" data-v="16:9" aria-pressed="false">16:9</button>
+                <button type="button" data-v="auto" aria-pressed="false">原比</button>
+              </div>
+              <button type="button" id="cover-remove" class="btn ghost danger">移除</button>
+            </div>
+          </div>
+          <input id="cover-caption" class="cover-cap" type="text" placeholder="图注，可留空" autocomplete="off" spellcheck="false">
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="label" for="body">正文</label>
+        <textarea id="body" placeholder="空一行分段，粘进来就行" spellcheck="false"></textarea>
+        <p class="field-tip">可用 <code>## 小标题</code> · <code>&gt; 引文</code> · <code>**加粗**</code> · <code>---</code> 分隔线</p>
+      </div>
+
+      <div class="meta-bar">
+        <p class="meta" aria-live="polite">
+          <span id="count">0 字</span>
+          <span class="dot" aria-hidden="true"></span>
+          <span id="pages">0 张</span>
+        </p>
+        <span class="save-state" id="draft-status">存在本机</span>
+      </div>
+    </div>
+
+    <div class="panel opts" id="panel-set" role="tabpanel" aria-labelledby="tab-set" hidden>
+      <div class="opt-block">
+        <div class="opt opt-stack">
+          <span class="label" id="lbl-style">版式</span>
+          <div class="seg seg-styles" id="style" role="group" aria-labelledby="lbl-style">
+            <button type="button" data-v="redbar" aria-pressed="true">朱线</button>
+            <button type="button" data-v="masthead" aria-pressed="false">刊头</button>
+            <button type="button" data-v="book" aria-pressed="false">书页</button>
+            <button type="button" data-v="letter" aria-pressed="false">信笺</button>
+            <button type="button" data-v="margin" aria-pressed="false">边注</button>
+            <button type="button" data-v="oversize" aria-pressed="false">大字</button>
+          </div>
+        </div>
+        <p class="opt-desc" id="style-desc">题头上方一道红线，常规左对齐。</p>
+      </div>
+
+      <div class="opt opt-stack">
+        <span class="label" id="lbl-paper">纸色</span>
+        <div class="seg seg-paper" id="paper" role="group" aria-labelledby="lbl-paper">
+          <button type="button" data-v="white" aria-pressed="true"><i class="swatch swatch-white" aria-hidden="true"></i>素白</button>
+          <button type="button" data-v="warm" aria-pressed="false"><i class="swatch swatch-warm" aria-hidden="true"></i>宣白</button>
+          <button type="button" data-v="moss" aria-pressed="false"><i class="swatch swatch-moss" aria-hidden="true"></i>苔灰</button>
+          <button type="button" data-v="stone" aria-pressed="false"><i class="swatch swatch-stone" aria-hidden="true"></i>月灰</button>
+          <button type="button" data-v="ink" aria-pressed="false"><i class="swatch swatch-ink" aria-hidden="true"></i>夜墨</button>
+        </div>
+      </div>
+
+      <div class="opt opt-stack">
+        <span class="label" id="lbl-font">字体</span>
+        <div class="seg seg-fonts" id="font" role="group" aria-labelledby="lbl-font">
+          <button type="button" data-v="hei" aria-pressed="true">黑体</button>
+          <button type="button" data-v="song" aria-pressed="false">宋体</button>
+          <button type="button" data-v="kai" aria-pressed="false">文楷</button>
+          <button type="button" data-v="mix" aria-pressed="false">宋黑</button>
         </div>
       </div>
 
       <div class="opt">
-        <span class="label">字体</span>
-        <div class="seg" id="font" role="group">
-          <button data-v="hei" class="on">黑体</button>
-          <button data-v="song">宋体</button>
+        <span class="label" id="lbl-size">字号</span>
+        <div class="seg" id="size" role="group" aria-labelledby="lbl-size">
+          <button type="button" data-v="s" aria-pressed="false">小</button>
+          <button type="button" data-v="m" aria-pressed="true">中</button>
+          <button type="button" data-v="l" aria-pressed="false">大</button>
         </div>
       </div>
 
       <div class="opt">
-        <span class="label">字号</span>
-        <div class="seg" id="size" role="group">
-          <button data-v="s">小</button>
-          <button data-v="m" class="on">中</button>
-          <button data-v="l">大</button>
+        <span class="label" id="lbl-air">留白</span>
+        <div class="seg" id="air" role="group" aria-labelledby="lbl-air">
+          <button type="button" data-v="tight" aria-pressed="false">紧凑</button>
+          <button type="button" data-v="mid" aria-pressed="true">适中</button>
+          <button type="button" data-v="loose" aria-pressed="false">舒展</button>
         </div>
       </div>
 
       <div class="opt">
-        <span class="label">留白</span>
-        <div class="seg" id="air" role="group">
-          <button data-v="tight">紧凑</button>
-          <button data-v="mid" class="on">适中</button>
-          <button data-v="loose">舒展</button>
+        <span class="label" id="lbl-height">长度</span>
+        <div class="seg" id="height" role="group" aria-labelledby="lbl-height">
+          <button type="button" data-v="2240" aria-pressed="false">短</button>
+          <button type="button" data-v="4000" aria-pressed="true">标准</button>
+          <button type="button" data-v="6400" aria-pressed="false">长</button>
         </div>
       </div>
 
       <div class="opt">
-        <span class="label">每张长度</span>
-        <div class="seg" id="height" role="group">
-          <button data-v="2240">短</button>
-          <button data-v="4000" class="on">标准</button>
-          <button data-v="6400">长</button>
+        <span class="label" id="lbl-indent">分段</span>
+        <div class="seg" id="indent" role="group" aria-labelledby="lbl-indent">
+          <button type="button" data-v="1" aria-pressed="true">缩进</button>
+          <button type="button" data-v="0" aria-pressed="false">空行</button>
         </div>
       </div>
 
-      <div class="opt">
-        <span class="label">分段</span>
-        <div class="seg" id="indent" role="group">
-          <button data-v="1" class="on">缩进</button>
-          <button data-v="0">空行</button>
-        </div>
+      <div class="field row">
+        <label class="label" for="kicker">眉标</label>
+        <input id="kicker" type="text" placeholder="日期或刊号，如 2026.12" autocomplete="off" spellcheck="false">
       </div>
 
-      <label class="field row">
-        <span class="label">落款</span>
-        <input id="sign" type="text" placeholder="可留空" spellcheck="false">
-      </label>
+      <div class="field row row-tight">
+        <label class="label" for="sign">落款</label>
+        <input id="sign" type="text" placeholder="作者或出处，可留空" autocomplete="off" spellcheck="false">
+      </div>
     </div>
 
     <div class="acts">
-      <button id="save" class="btn primary">下载全部</button>
-      <button id="demo" class="btn ghost">示例</button>
+      <button type="button" id="save" class="btn primary" disabled>下载</button>
+      <div class="acts-sub">
+        <button type="button" id="demo" class="btn ghost">示例</button>
+        <button type="button" id="clear" class="btn ghost danger" hidden>清空</button>
+      </div>
     </div>
 
   </section>
 
-  <section class="pane preview">
-    <div id="sheets" class="sheets"></div>
+  <section class="pane preview" aria-label="预览">
+    <div id="sheets" class="sheets" aria-live="polite"></div>
+
     <div class="hint" id="hint">
-      <p>写点什么，右边就有了。</p>
-      <p class="sub">1080 宽出图，高度过 2160 微博才不压。发的时候选「原图」。</p>
+      <div class="hint-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="3" width="16" height="18" rx="2"/>
+          <path d="M8 8h8M8 12h8M8 16h5"/>
+        </svg>
+      </div>
+      <h2>左边写字，这里出图</h2>
+      <p>想先看效果，可以点左下角「示例」。</p>
+      <ul class="hint-notes">
+        <li>1080 宽出图，高度超过 2240 微博才不缩尺寸。</li>
+        <li>单张压在 500 KB 以内，发的时候记得勾「原图」。</li>
+      </ul>
     </div>
   </section>
 
 </main>
 
-<script src="./app.js?v=2"></script>
+<!-- 原生顶层大图预览弹窗 -->
+<dialog id="lightbox" class="lightbox" aria-labelledby="lb-title">
+  <div class="lb-head">
+    <div class="lb-meta">
+      <h2 id="lb-title">01</h2>
+      <span id="lb-info" class="lb-info"></span>
+    </div>
+    <div class="lb-actions">
+      <button type="button" id="lb-copy" class="btn subtle">复制</button>
+      <button type="button" id="lb-save" class="btn subtle">保存</button>
+      <button type="button" id="lb-close" class="icon-btn" aria-label="关闭">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+  <div class="lb-body" id="lb-body"></div>
+</dialog>
+
+<!-- 原生 Popover API 提示 -->
+<div id="toast" class="toast" popover="manual" role="status" aria-live="polite">
+  <span id="toast-msg"></span>
+  <button type="button" id="toast-action" class="toast-act" hidden></button>
+</div>
+
+<script defer src="./app.js?v=9"></script>
 </body>
 </html>
