@@ -14,12 +14,12 @@
 <link rel="icon" href="./favicon.svg?v=5" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600&display=swap">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-screen-webfont@1.7.0/style.css">
-<link rel="stylesheet" href="./styles.css?v=8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;600&family=Noto+Serif+SC:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="./styles.css?v=12">
 </head>
 <body>
 
+<div id="ambient-shader" class="ambient-shader" aria-hidden="true"></div>
 <a class="skip-link" href="#editor-main">跳到正文</a>
 
 <header class="top">
@@ -106,18 +106,15 @@
 
     <div class="panel opts" id="panel-set" role="tabpanel" aria-labelledby="tab-set" hidden>
       <div class="opt-block">
-        <div class="opt opt-stack">
+        <div class="opt">
           <span class="label" id="lbl-style">版式</span>
-          <div class="seg seg-styles" id="style" role="group" aria-labelledby="lbl-style">
-            <button type="button" data-v="redbar" aria-pressed="true">朱线</button>
-            <button type="button" data-v="masthead" aria-pressed="false">刊头</button>
-            <button type="button" data-v="book" aria-pressed="false">书页</button>
+          <div class="seg" id="style" role="group" aria-labelledby="lbl-style">
+            <button type="button" data-v="book" aria-pressed="true">书页</button>
             <button type="button" data-v="letter" aria-pressed="false">信笺</button>
-            <button type="button" data-v="margin" aria-pressed="false">边注</button>
             <button type="button" data-v="oversize" aria-pressed="false">大字</button>
           </div>
         </div>
-        <p class="opt-desc" id="style-desc">题头上方一道红线，常规左对齐。</p>
+        <p class="opt-desc" id="style-desc">标题和页码都居中，像书的内页。</p>
       </div>
 
       <div class="opt opt-stack">
@@ -125,19 +122,18 @@
         <div class="seg seg-paper" id="paper" role="group" aria-labelledby="lbl-paper">
           <button type="button" data-v="white" aria-pressed="true"><i class="swatch swatch-white" aria-hidden="true"></i>素白</button>
           <button type="button" data-v="warm" aria-pressed="false"><i class="swatch swatch-warm" aria-hidden="true"></i>宣白</button>
-          <button type="button" data-v="moss" aria-pressed="false"><i class="swatch swatch-moss" aria-hidden="true"></i>苔灰</button>
           <button type="button" data-v="stone" aria-pressed="false"><i class="swatch swatch-stone" aria-hidden="true"></i>月灰</button>
           <button type="button" data-v="ink" aria-pressed="false"><i class="swatch swatch-ink" aria-hidden="true"></i>夜墨</button>
+          <button type="button" id="paper-photo" data-v="photo" aria-pressed="false" hidden><i class="swatch swatch-photo" aria-hidden="true"></i>随图</button>
         </div>
       </div>
 
-      <div class="opt opt-stack">
+      <div class="opt">
         <span class="label" id="lbl-font">字体</span>
-        <div class="seg seg-fonts" id="font" role="group" aria-labelledby="lbl-font">
+        <div class="seg" id="font" role="group" aria-labelledby="lbl-font">
           <button type="button" data-v="hei" aria-pressed="true">黑体</button>
+          <button type="button" data-v="light" aria-pressed="false">细黑</button>
           <button type="button" data-v="song" aria-pressed="false">宋体</button>
-          <button type="button" data-v="kai" aria-pressed="false">文楷</button>
-          <button type="button" data-v="mix" aria-pressed="false">宋黑</button>
         </div>
       </div>
 
@@ -174,16 +170,6 @@
           <button type="button" data-v="1" aria-pressed="true">缩进</button>
           <button type="button" data-v="0" aria-pressed="false">空行</button>
         </div>
-      </div>
-
-      <div class="field row">
-        <label class="label" for="kicker">眉标</label>
-        <input id="kicker" type="text" placeholder="日期或刊号，如 2026.12" autocomplete="off" spellcheck="false">
-      </div>
-
-      <div class="field row row-tight">
-        <label class="label" for="sign">落款</label>
-        <input id="sign" type="text" placeholder="作者或出处，可留空" autocomplete="off" spellcheck="false">
       </div>
     </div>
 
@@ -244,6 +230,7 @@
   <button type="button" id="toast-action" class="toast-act" hidden></button>
 </div>
 
-<script defer src="./app.js?v=9"></script>
+<script defer src="./craft.js?v=1"></script>
+<script defer src="./app.js?v=13"></script>
 </body>
 </html>

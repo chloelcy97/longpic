@@ -58,9 +58,9 @@
   --t-fast: 150ms;
   --t-base: 210ms;
 
-  /* 全站严格 2 套字体：无衬线 + 宋体，数字统一 tabular-nums */
-  --serif: "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC", "STSong", Georgia, serif;
-  --sans:  -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+  /* 全站严格 2 套字体：Noto 思源黑体 + 思源宋体，数字统一 tabular-nums */
+  --serif: "Noto Serif SC", "Songti SC", "Source Han Serif SC", "STSong", Georgia, serif;
+  --sans:  "Noto Sans SC", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
            "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
 }
 
@@ -83,6 +83,37 @@ body {
   font: 400 var(--text-base)/1.65 var(--sans);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+/* @paper-design/shaders 氛围纸光层（位于底层，克制低透明度，离线退回纯背景） */
+#ambient-shader,
+.ambient-shader {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 420ms var(--ease);
+}
+#ambient-shader:has(canvas),
+.ambient-shader.is-ready {
+  opacity: 0.26;
+}
+:root[data-theme="dark"] #ambient-shader:has(canvas),
+:root[data-theme="dark"] .ambient-shader.is-ready {
+  opacity: 0.36;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) #ambient-shader:has(canvas),
+  :root:not([data-theme="light"]) .ambient-shader.is-ready {
+    opacity: 0.36;
+  }
+}
+#ambient-shader canvas,
+.ambient-shader canvas {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
 }
 
 /* 极细纸面微粒感：固定层、零交互开销，打破纯色数码生硬感 */
@@ -500,20 +531,7 @@ button { cursor: pointer; }
   gap: 8px;
 }
 
-.seg-styles {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  width: 100%;
-  gap: 3px;
-}
-
 .seg-paper {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  width: 100%;
-}
-
-.seg-fonts {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   width: 100%;
@@ -523,8 +541,8 @@ button { cursor: pointer; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 4px 4px;
+  gap: 5px;
+  padding: 4px 6px;
 }
 
 .swatch {
@@ -536,9 +554,57 @@ button { cursor: pointer; }
 }
 .swatch-white { background: #FFFFFF; }
 .swatch-warm  { background: #FAF7F0; }
-.swatch-moss  { background: #E9EFE6; }
 .swatch-stone { background: #ECEEEB; }
 .swatch-ink   { background: #191816; }
+.swatch-photo { background: var(--swatch-photo, #D9CFC2); }
+.has-slider {
+  position: relative;
+}
+.has-slider > button {
+  position: relative;
+  z-index: 1;
+}
+.has-slider > button[aria-pressed="true"] {
+  background: transparent;
+  box-shadow: none;
+}
+.seg-slider {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / .08), 0 0 0 1px color-mix(in srgb, var(--ink) 5%, transparent);
+  pointer-events: none;
+  transition: opacity var(--t-fast) var(--ease);
+}
+
+.has-underline {
+  position: relative;
+}
+.has-underline > button::after {
+  display: none;
+}
+.tab-slider {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ink);
+  pointer-events: none;
+  transition: opacity var(--t-fast) var(--ease);
+}
+
+.seg-paper.has-photo {
+  grid-template-columns: repeat(5, 1fr);
+  gap: 2px;
+}
+
+.swatch-photo {
+  background: var(--swatch-photo, #D9CFC2);
+}
 
 .opt .label, .row .label {
   margin: 0;

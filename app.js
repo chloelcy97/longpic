@@ -5,9 +5,9 @@
    长图 · 长微博排版引擎
    - 出版级微排版：连续全角标点挤压、行首引号视觉对齐、盘古之白、标题均衡断行、
      标题后首段顶格、轻字距、极细纸纹
-   - 6 套极简版式：朱线 / 刊头 / 书页 / 信笺 / 边注 / 大字
-   - 5 款纸色：素白 / 宣白 / 苔灰 / 月灰 / 夜墨
-   - 4 套字体：黑体 / 宋体（思源宋体）/ 文楷（霞鹜文楷）/ 宋黑
+   - 3 套极简版式：书页 / 信笺 / 大字
+   - 4 款纸色：素白 / 宣白 / 月灰 / 夜墨（加题图后自动解锁「随图」）
+   - 3 套 Noto SC 字体：黑体（Noto Sans SC 400）/ 细黑（Noto Sans SC 300）/ 宋体（Noto Serif SC）
    - 可选顶部题图（3:2 / 16:9 / 原比 + 图注）与眉标
    - 二分均衡分页 + 续页眉题 + 微博防压缩体积控制（1080×2240+ / ≤500KB）
    ========================================================================== */
@@ -26,24 +26,19 @@ const SIZES = { s: 36, m: 41, l: 47 };
 
 const FONT_FAMILIES = {
   song: '"Noto Serif SC","Songti SC","Source Han Serif SC","STSong","SimSun",serif',
-  hei : '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Heiti SC",sans-serif',
-  kai : '"LXGW WenKai Screen","LXGW WenKai","LXGW WenKai TC","STKaiti","Kaiti SC","BiauKai","KaiTi","STFangsong",serif',
+  hei : '"Noto Sans SC","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Heiti SC",sans-serif',
 };
 
 const PAPERS = {
   white: { bg: '#FFFFFF', ink: '#151411', quote: '#4E4A42', sub: '#8F897F', hair: '#DDD8CE', rule: '#24221D', accent: '#B83B26', grain: 0 },
   warm : { bg: '#FAF7F0', ink: '#1D1A15', quote: '#544D42', sub: '#8C8476', hair: '#DFD8C8', rule: '#2A251D', accent: '#B83B26', grain: 0.020 },
-  moss : { bg: '#EEF1EC', ink: '#19211D', quote: '#4B5751', sub: '#7C8781', hair: '#D2DBD4', rule: '#24302A', accent: '#A84832', grain: 0.018 },
   stone: { bg: '#F2F3F0', ink: '#171A19', quote: '#4B5250', sub: '#7F8683', hair: '#D4D9D5', rule: '#232826', accent: '#36586B', grain: 0.018 },
   ink  : { bg: '#161513', ink: '#EAE5DB', quote: '#B5AFA3', sub: '#7F796F', hair: '#2E2B26', rule: '#C8C2B6', accent: '#DF644C', grain: 0.026, dark: true },
 };
 
 const STYLE_DESCS = {
-  redbar  : '题头上方一道红线，常规左对齐。',
-  masthead: '报刊双横线题头，落款放在右上角。',
   book    : '标题和页码都居中，像书的内页。',
-  letter  : '四周加一圈细框，落款旁带一枚小红点。',
-  margin  : '左侧留出窄边栏，## 小标题自动落在左边。',
+  letter  : '四周加一圈细框，文末落一枚小红印。',
   oversize: '大号标题配一条横线，适合短标题。',
 };
 
@@ -60,11 +55,9 @@ const THEME_KEY = 'longpic.theme';
 const state = {
   title: '',
   body: '',
-  kicker: '',
-  sign: '',
-  font: 'mix',
+  font: 'hei',
   size: 'm',
-  style: 'redbar',
+  style: 'book',
   paper: 'warm',
   height: 4000,
   indent: 1,
@@ -73,16 +66,16 @@ const state = {
   coverCaption: '',
 };
 
-// 题图只存在内存，不塞进 localStorage 避免超限
+// 题图与随图取色只存在内存，不塞进 localStorage 避免超限
 const cover = { img: null, url: null };
+let photoPalette = null;
+const craft = () => window.__longpicCraft;
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
 const el = {
   title: $('#title'),
   body: $('#body'),
-  kicker: $('#kicker'),
-  sign: $('#sign'),
   coverInput: $('#cover-input'),
   coverDrop: $('#cover-drop'),
   coverBox: $('#cover-box'),
@@ -90,6 +83,9 @@ const el = {
   coverRatio: $('#cover-ratio'),
   coverCaption: $('#cover-caption'),
   coverRemove: $('#cover-remove'),
+  paperGroup: $('#paper'),
+  paperPhoto: $('#paper-photo'),
+  ambientShader: $('#ambient-shader'),
   sheets: $('#sheets'),
   hint: $('#hint'),
   count: $('#count'),
@@ -195,11 +191,12 @@ const toBlob = (cv, type, q) => new Promise((r) => cv.toBlob(r, type, q));
 function warmFonts(fontChoice) {
   if (!document.fonts?.load) return;
   const targets = [];
-  if (fontChoice === 'song' || fontChoice === 'mix') {
+  if (fontChoice === 'hei') {
+    targets.push('400 41px "Noto Sans SC"', '600 64px "Noto Sans SC"');
+  } else if (fontChoice === 'light') {
+    targets.push('300 41px "Noto Sans SC"', '500 64px "Noto Sans SC"');
+  } else if (fontChoice === 'song') {
     targets.push('400 41px "Noto Serif SC"', '600 64px "Noto Serif SC"');
-  }
-  if (fontChoice === 'kai') {
-    targets.push('400 41px "LXGW WenKai Screen"');
   }
   if (!targets.length) return;
   Promise.all(targets.map((f) => document.fonts.load(f).catch(() => {}))).then(() => {
@@ -266,6 +263,8 @@ function applyTheme(theme) {
     btn.setAttribute('aria-pressed', String(btn.dataset.theme === valid));
   });
 
+  craft()?.syncAllSliders(false);
+  craft()?.updateAmbientShader(activePalette());
   try { localStorage.setItem(THEME_KEY, valid); } catch {}
 }
 
@@ -276,6 +275,22 @@ el.themeSwitch.addEventListener('click', (e) => {
 });
 
 /* ── 题图载入（选择 / 拖拽 / 直接粘贴） ───────────────────────────── */
+
+function activePalette() {
+  if (state.paper === 'photo' && photoPalette) return photoPalette;
+  return PAPERS[state.paper] || PAPERS.white;
+}
+
+function refreshPhotoPalette(img) {
+  if (!img || !craft()?.derivePaperFromImage) return;
+  photoPalette = craft().derivePaperFromImage(img);
+  if (photoPalette?.swatch) {
+    document.documentElement.style.setProperty('--swatch-photo', photoPalette.swatch);
+  }
+  el.paperPhoto.hidden = false;
+  el.paperGroup.classList.add('has-photo');
+  craft().syncAllSliders(true);
+}
 
 function loadCoverFile(file) {
   if (!file || !file.type.startsWith('image/')) {
@@ -291,8 +306,15 @@ function loadCoverFile(file) {
     el.coverThumb.src = url;
     el.coverDrop.hidden = true;
     el.coverBox.hidden = false;
+    refreshPhotoPalette(img);
+    craft()?.ready?.then(() => {
+      if (cover.img === img) {
+        refreshPhotoPalette(img);
+        if (state.paper === 'photo') render();
+      }
+    });
     render();
-    showToast('题图已加上');
+    showToast('题图已加上，纸色里可选「随图」');
   };
   img.onerror = () => {
     URL.revokeObjectURL(url);
@@ -305,10 +327,21 @@ function removeCover() {
   if (cover.url) URL.revokeObjectURL(cover.url);
   cover.img = null;
   cover.url = null;
+  photoPalette = null;
   el.coverThumb.removeAttribute('src');
   el.coverInput.value = '';
   el.coverBox.hidden = true;
   el.coverDrop.hidden = false;
+  el.paperPhoto.hidden = true;
+  el.paperGroup.classList.remove('has-photo');
+  if (state.paper === 'photo') {
+    state.paper = 'warm';
+    el.paperGroup.querySelectorAll('button').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.v === 'warm'));
+    });
+  }
+  craft()?.syncAllSliders(true);
+  craft()?.updateAmbientShader(activePalette());
   render();
 }
 
@@ -523,20 +556,15 @@ function metrics() {
   const size = SIZES[state.size] || SIZES.m;
   const st = state.style;
   const air = AIR[state.air] || AIR.mid;
-  const palette = PAPERS[state.paper] || PAPERS.white;
+  const palette = activePalette();
 
-  let bodyFont = FONT_FAMILIES.hei;
-  let titleFont = FONT_FAMILIES.hei;
-  if (state.font === 'song') {
-    bodyFont = FONT_FAMILIES.song;
-    titleFont = FONT_FAMILIES.song;
-  } else if (state.font === 'kai') {
-    bodyFont = FONT_FAMILIES.kai;
-    titleFont = FONT_FAMILIES.kai;
-  } else if (state.font === 'mix') {
-    bodyFont = FONT_FAMILIES.hei;
-    titleFont = FONT_FAMILIES.song;
-  }
+  const isSong = state.font === 'song';
+  const isLight = state.font === 'light';
+  const bodyFont = isSong ? FONT_FAMILIES.song : FONT_FAMILIES.hei;
+  const titleFont = bodyFont;
+  const bodyWeight = isLight ? 300 : 400;
+  const boldWeight = isLight ? 500 : 600;
+  const titleWeight = isLight ? 500 : 600;
 
   const frameInset = st === 'letter' ? 42 : 0;
   const extraPad = st === 'letter' ? 28 : 0;
@@ -546,25 +574,20 @@ function metrics() {
   const padBottom = air.padBottom + extraPad;
   const maxW = W - padX * 2;
 
-  // 边注版：左窄栏放小标题/眉标，右主栏排正文
-  const isMargin = st === 'margin';
-  const railW = isMargin ? 190 : 0;
-  const railGap = isMargin ? 38 : 0;
-  const bodyX = isMargin ? padX + railW + railGap : padX;
-  const bodyW = isMargin ? maxW - railW - railGap : maxW;
-
   const m = {
-    st, size, bodyFont, titleFont, palette, frameInset,
+    st, size, bodyFont, titleFont, bodyWeight, boldWeight, titleWeight,
+    palette, frameInset,
     padX, padTop, padBottom, maxW,
-    isMargin, railW, railGap, bodyX, bodyW,
+    bodyX: padX,
+    bodyW: maxW,
     track: Math.max(1, Math.round(size * 0.032)),
     titleTrack: st === 'book' ? Math.round(size * 0.095) : Math.round(size * 0.042),
     lh: Math.round(size * air.lh),
     qSize: Math.round(size * 0.93),
     qLh: Math.round(size * 0.93 * Math.max(1.70, air.lh - 0.08)),
     qIndent: Math.round(size * 0.92),
-    subSize: isMargin ? Math.round(size * 0.78) : Math.round(size * 1.16),
-    subLh: isMargin ? Math.round(size * 0.78 * 1.52) : Math.round(size * 1.16 * 1.48),
+    subSize: Math.round(size * 1.16),
+    subLh: Math.round(size * 1.16 * 1.48),
     fSize: Math.round(size * 0.54),
     gap: Math.round(size * (state.indent ? air.para * 0.56 : air.para)),
     indentW: state.indent ? size * 2 : 0,
@@ -579,9 +602,6 @@ function metrics() {
   } else if (st === 'book') {
     m.tSize = Math.round(size * 1.60);
     m.tLh = Math.round(m.tSize * 1.48);
-  } else if (st === 'margin') {
-    m.tSize = Math.round(size * 1.48);
-    m.tLh = Math.round(m.tSize * 1.42);
   } else {
     m.tSize = Math.round(size * 1.52);
     m.tLh = Math.round(m.tSize * 1.44);
@@ -610,8 +630,6 @@ function calcCoverHeight(m) {
 function buildBlocks(m) {
   const blocks = [];
   const title = state.title.trim();
-  const kicker = state.kicker.trim();
-  const sign = state.sign.trim();
 
   if (cover.img) {
     const cvMeta = calcCoverHeight(m);
@@ -619,32 +637,22 @@ function buildBlocks(m) {
   }
 
   if (title) {
-    const titleMaxW = m.isMargin ? m.bodyW : m.maxW;
-    const lines = wrapBalanced(title, titleMaxW, m.tSize, m.titleFont, {
-      baseWeight: 600,
+    const lines = wrapBalanced(title, m.maxW, m.tSize, m.titleFont, {
+      baseWeight: m.titleWeight,
       boldWeight: 700,
       track: m.titleTrack,
     });
     let above = 0;
     let below = Math.round(m.size * 1.5);
 
-    if (m.st === 'redbar') {
-      above = kicker ? m.fSize + Math.round(m.size * 1.05) : Math.round(m.size * 0.92);
-      below = Math.round(m.size * 1.5);
-    } else if (m.st === 'masthead') {
-      above = (sign || kicker) ? m.fSize + 38 : 24;
-      below = Math.round(m.size * 1.5);
-    } else if (m.st === 'book') {
-      above = kicker ? m.fSize + Math.round(m.size * 0.95) : Math.round(m.size * 0.45);
-      below = sign ? Math.round(m.size * 2.5) : Math.round(m.size * 1.95);
+    if (m.st === 'book') {
+      above = Math.round(m.size * 0.45);
+      below = Math.round(m.size * 1.95);
     } else if (m.st === 'letter') {
-      above = kicker ? m.fSize + Math.round(m.size * 0.72) : Math.round(m.size * 0.25);
+      above = Math.round(m.size * 0.25);
       below = Math.round(m.size * 1.6);
-    } else if (m.st === 'margin') {
-      above = Math.round(m.size * 0.2);
-      below = Math.round(m.size * 1.55);
     } else if (m.st === 'oversize') {
-      above = kicker ? m.fSize + Math.round(m.size * 0.7) : 0;
+      above = 0;
       below = Math.round(m.size * 1.9);
     }
 
@@ -667,7 +675,11 @@ function buildBlocks(m) {
   const flushQuote = () => {
     if (!quoteBuf.length) return;
     const text = quoteBuf.join(' ');
-    const lines = wrap(text, m.bodyW - m.qIndent - 12, 0, m.qSize, m.bodyFont, { track: m.track });
+    const lines = wrap(text, m.bodyW - m.qIndent - 12, 0, m.qSize, m.bodyFont, {
+      baseWeight: m.bodyWeight,
+      boldWeight: m.boldWeight,
+      track: m.track,
+    });
     blocks.push({ kind: 'quote', lines });
     quoteBuf = [];
     afterHeading = false;
@@ -696,11 +708,10 @@ function buildBlocks(m) {
 
     const headMatch = trimmed.match(/^#{1,3}\s+(.+)$/);
     if (headMatch) {
-      const subMaxW = m.isMargin ? m.railW : m.bodyW;
-      const lines = wrap(headMatch[1].trim(), subMaxW, 0, m.subSize, m.titleFont, {
-        baseWeight: 600,
+      const lines = wrap(headMatch[1].trim(), m.bodyW, 0, m.subSize, m.titleFont, {
+        baseWeight: m.titleWeight,
         boldWeight: 700,
-        track: m.isMargin ? 1 : Math.round(m.size * 0.03),
+        track: Math.round(m.size * 0.03),
       });
       blocks.push({ kind: 'subhead', lines });
       afterHeading = true;
@@ -710,7 +721,11 @@ function buildBlocks(m) {
     const useIndent = afterHeading ? 0 : m.indentW;
     blocks.push({
       kind: 'para',
-      lines: wrap(trimmed, m.bodyW, useIndent, m.size, m.bodyFont, { track: m.track }),
+      lines: wrap(trimmed, m.bodyW, useIndent, m.size, m.bodyFont, {
+        baseWeight: m.bodyWeight,
+        boldWeight: m.boldWeight,
+        track: m.track,
+      }),
     });
     afterHeading = false;
   }
@@ -985,65 +1000,13 @@ function drawCover(ctx, it, m) {
 
 function drawTitle(ctx, it, m) {
   const { palette } = m;
-  const sign = state.sign.trim();
-  const kicker = state.kicker.trim();
   const top = it.y + it.above;
 
-  if (it.style === 'redbar') {
-    ctx.fillStyle = palette.accent;
-    ctx.fillRect(m.padX, it.y + 2, Math.round(m.size * 2.0), 4);
-    if (kicker) {
-      setFont(ctx, 400, m.fSize, FONT_FAMILIES.hei);
-      ctx.fillStyle = palette.sub;
-      ctx.fillText(kicker, m.padX, it.y + m.fSize + 24);
-    }
-  }
-
-  if (it.style === 'masthead') {
-    setFont(ctx, 400, m.fSize, FONT_FAMILIES.hei);
-    ctx.fillStyle = palette.sub;
-    if (kicker) ctx.fillText(kicker, m.padX, top - 24);
-    if (sign) {
-      const w = ctx.measureText(sign).width;
-      ctx.fillText(sign, m.padX + m.maxW - w, top - 24);
-    }
-    ctx.fillStyle = palette.rule;
-    ctx.fillRect(m.padX, top - 11, m.maxW, 2.5);
-    ctx.fillStyle = palette.hair;
-    ctx.fillRect(m.padX, top - 3.5, m.maxW, 1);
-  }
-
-  if (it.style === 'book' && kicker) {
-    setFont(ctx, 400, m.fSize, m.titleFont);
-    ctx.fillStyle = palette.sub;
-    const kw = ctx.measureText(kicker).width;
-    ctx.fillText(kicker, (W - kw) / 2, it.y + m.fSize + 4);
-  }
-
-  if ((it.style === 'letter' || it.style === 'oversize') && kicker) {
-    setFont(ctx, 400, m.fSize, FONT_FAMILIES.hei);
-    ctx.fillStyle = palette.sub;
-    ctx.fillText(kicker, m.padX, it.y + m.fSize + 2);
-  }
-
-  if (it.style === 'margin' && kicker) {
-    setFont(ctx, 400, m.fSize, FONT_FAMILIES.hei);
-    ctx.fillStyle = palette.sub;
-    const kLines = wrap(kicker, m.railW, 0, m.fSize, FONT_FAMILIES.hei);
-    kLines.forEach((ln, i) => {
-      drawStyledLine(ctx, ln, m.padX, top + Math.round(m.tLh * 0.56) + i * Math.round(m.fSize * 1.5), m.fSize, FONT_FAMILIES.hei, {
-        justify: false,
-      });
-    });
-  }
-
-  // 绘制标题文字
   ctx.fillStyle = palette.ink;
   const isCentered = it.style === 'book';
-  const titleX = it.style === 'margin' ? m.bodyX : m.padX;
   it.lines.forEach((ln, i) => {
-    drawStyledLine(ctx, ln, titleX, top + m.tLh * (i + 0.8), m.tSize, m.titleFont, {
-      baseWeight: 600,
+    drawStyledLine(ctx, ln, m.padX, top + m.tLh * (i + 0.8), m.tSize, m.titleFont, {
+      baseWeight: m.titleWeight,
       boldWeight: 700,
       justify: false,
       align: isCentered ? 'center' : 'left',
@@ -1053,32 +1016,13 @@ function drawTitle(ctx, it, m) {
   const titleBottomY = top + it.lines.length * m.tLh;
 
   if (it.style === 'book') {
-    if (sign) {
-      setFont(ctx, 400, m.fSize, m.titleFont);
-      ctx.fillStyle = palette.sub;
-      const sw = ctx.measureText(sign).width;
-      const sy = titleBottomY + Math.round(m.size * 0.92);
-      const cx = W / 2;
-      ctx.fillText(sign, cx - sw / 2, sy);
-      const ruleW = 28;
-      const ruleY = sy - Math.round(m.fSize * 0.34);
-      ctx.fillStyle = palette.hair;
-      ctx.fillRect(cx - sw / 2 - 18 - ruleW, ruleY, ruleW, 1);
-      ctx.fillRect(cx + sw / 2 + 18, ruleY, ruleW, 1);
-    } else {
-      ctx.fillStyle = palette.hair;
-      ctx.fillRect(W / 2 - 36, titleBottomY + Math.round(m.size * 0.85), 72, 1.5);
-    }
+    ctx.fillStyle = palette.hair;
+    ctx.fillRect(W / 2 - 36, titleBottomY + Math.round(m.size * 0.85), 72, 1.5);
   }
 
   if (it.style === 'letter') {
     ctx.fillStyle = palette.hair;
     ctx.fillRect(m.padX, titleBottomY + Math.round(m.size * 0.62), m.maxW, 1);
-  }
-
-  if (it.style === 'margin') {
-    ctx.fillStyle = palette.rule;
-    ctx.fillRect(m.padX, titleBottomY + Math.round(m.size * 0.68), m.maxW, 1.5);
   }
 
   if (it.style === 'oversize') {
@@ -1110,12 +1054,12 @@ function drawRunningHeader(ctx, m) {
 }
 
 function drawFooter(ctx, pg, idx, total, m) {
+  if (total <= 1) return;
   const { palette } = m;
-  const sign = state.sign.trim();
   const footRuleY = pg.h - m.padBottom - Math.round(m.fSize * 0.95);
   const fy = pg.h - m.padBottom + Math.round(m.fSize * 0.45);
 
-  if (m.st !== 'book' && (sign || total > 1)) {
+  if (m.st !== 'book') {
     ctx.fillStyle = palette.hair;
     ctx.fillRect(m.padX, footRuleY, m.maxW, 1);
   }
@@ -1124,37 +1068,21 @@ function drawFooter(ctx, pg, idx, total, m) {
   ctx.fillStyle = palette.sub;
 
   if (m.st === 'book') {
-    if (total > 1) {
-      const label = `—  ${String(idx + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}  —`;
-      const lw = ctx.measureText(label).width;
-      ctx.fillText(label, (W - lw) / 2, fy);
-    }
+    const label = `—  ${String(idx + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}  —`;
+    const lw = ctx.measureText(label).width;
+    ctx.fillText(label, (W - lw) / 2, fy);
     return;
   }
 
-  if (sign && m.st !== 'masthead') {
-    let sx = m.isMargin ? m.bodyX : m.padX;
-    if (m.st === 'letter') {
-      const seal = Math.round(m.fSize * 0.46);
-      ctx.fillStyle = palette.accent;
-      ctx.fillRect(sx, fy - seal - Math.round(m.fSize * 0.14), seal, seal);
-      sx += seal + 12;
-      ctx.fillStyle = palette.sub;
-    }
-    ctx.fillText(sign, sx, fy);
-  }
-
-  if (total > 1) {
-    const label = m.st === 'oversize' || m.st === 'margin'
-      ? `${String(idx + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`
-      : `${idx + 1} / ${total}`;
-    ctx.fillText(label, W - m.padX - ctx.measureText(label).width, fy);
-  }
+  const label = m.st === 'oversize'
+    ? `${String(idx + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`
+    : `${idx + 1} / ${total}`;
+  ctx.fillText(label, W - m.padX - ctx.measureText(label).width, fy);
 }
 
 function drawColophon(ctx, y, m) {
   const { palette } = m;
-  const cx = m.isMargin ? m.bodyX + 12 : W / 2;
+  const cx = W / 2;
 
   if (m.st === 'book') {
     ctx.fillStyle = palette.hair;
@@ -1170,7 +1098,7 @@ function drawColophon(ctx, y, m) {
     return;
   }
 
-  if (m.st === 'letter' || m.st === 'margin') {
+  if (m.st === 'letter') {
     ctx.fillStyle = palette.accent;
     const s = Math.round(m.size * 0.22);
     ctx.fillRect(cx - s / 2, y - s / 2, s, s);
@@ -1229,51 +1157,41 @@ function render() {
       } else if (it.kind === 'title') {
         drawTitle(ctx, it, m);
       } else if (it.kind === 'subhead') {
-        if (it.inRail) {
-          // 边注版：小标题基线与右侧正文首行齐平，短红线利落落在字顶上方
-          const baseY = it.y + Math.round(m.lh * 0.76);
-          ctx.fillStyle = palette.accent;
-          ctx.fillRect(m.padX, baseY - m.subSize - 12, 22, 2.5);
-          ctx.fillStyle = palette.ink;
-          it.lines.forEach((ln, i) => {
-            drawStyledLine(ctx, ln, m.padX, baseY + i * m.subLh, m.subSize, m.titleFont, {
-              baseWeight: state.font === 'kai' ? 400 : 600,
-              boldWeight: 700,
-              justify: false,
-            });
+        ctx.fillStyle = palette.ink;
+        it.lines.forEach((ln, i) => {
+          drawStyledLine(ctx, ln, m.bodyX, it.y + m.subLh * (i + 0.78), m.subSize, m.titleFont, {
+            baseWeight: m.titleWeight,
+            boldWeight: 700,
+            justify: false,
+            align: m.st === 'book' ? 'center' : 'left',
           });
-        } else {
-          ctx.fillStyle = palette.ink;
-          it.lines.forEach((ln, i) => {
-            drawStyledLine(ctx, ln, m.bodyX, it.y + m.subLh * (i + 0.78), m.subSize, m.titleFont, {
-              baseWeight: 600,
-              boldWeight: 700,
-              justify: false,
-              align: m.st === 'book' ? 'center' : 'left',
-            });
-          });
-        }
+        });
       } else if (it.kind === 'quote') {
-        ctx.fillStyle = (m.st === 'redbar' || m.st === 'letter' || m.st === 'margin') ? palette.accent : palette.hair;
+        ctx.fillStyle = m.st === 'letter' ? palette.accent : palette.hair;
         ctx.fillRect(m.bodyX + 2, it.y + it.padV * 0.4, 3, it.h - it.padV * 0.8);
         ctx.fillStyle = palette.quote;
         it.lines.forEach((ln, i) => {
-          drawStyledLine(ctx, ln, m.bodyX + m.qIndent, it.y + it.padV + m.qLh * (i + 0.76), m.qSize, m.bodyFont);
+          drawStyledLine(ctx, ln, m.bodyX + m.qIndent, it.y + it.padV + m.qLh * (i + 0.76), m.qSize, m.bodyFont, {
+            baseWeight: m.bodyWeight,
+            boldWeight: m.boldWeight,
+          });
         });
       } else if (it.kind === 'hr') {
         const cy = it.y + Math.round(it.h * 0.52);
-        const cx = m.isMargin ? m.bodyX + m.bodyW / 2 : W / 2;
         ctx.fillStyle = palette.sub;
         for (const dx of [-24, 0, 24]) {
           ctx.beginPath();
-          ctx.arc(cx + dx, cy, 2.6, 0, Math.PI * 2);
+          ctx.arc(W / 2 + dx, cy, 2.6, 0, Math.PI * 2);
           ctx.fill();
         }
       } else if (it.kind === 'mark') {
         drawColophon(ctx, it.y, m);
       } else {
         ctx.fillStyle = palette.ink;
-        drawStyledLine(ctx, it.line, m.bodyX, it.y + m.lh * 0.76, m.size, m.bodyFont);
+        drawStyledLine(ctx, it.line, m.bodyX, it.y + m.lh * 0.76, m.size, m.bodyFont, {
+          baseWeight: m.bodyWeight,
+          boldWeight: m.boldWeight,
+        });
       }
     }
 
@@ -1512,7 +1430,10 @@ async function openLightbox(index) {
   img.alt = `第 ${index + 1} 张预览`;
   el.lbBody.replaceChildren(img);
 
-  if (!el.lightbox.open) el.lightbox.showModal();
+  if (!el.lightbox.open) {
+    el.lightbox.showModal();
+    craft()?.springPop(el.lightbox, { y: 10, scale: 0.97 });
+  }
 }
 
 el.lbClose.addEventListener('click', () => el.lightbox.close());
@@ -1566,7 +1487,7 @@ const OPTION_KEYS = [
 ];
 
 function syncStyleDesc() {
-  el.styleDesc.textContent = STYLE_DESCS[state.style] || STYLE_DESCS.redbar;
+  el.styleDesc.textContent = STYLE_DESCS[state.style] || STYLE_DESCS.book;
 }
 
 function restore() {
@@ -1584,8 +1505,6 @@ function restore() {
 
   el.title.value = state.title;
   el.body.value = state.body;
-  el.kicker.value = state.kicker || '';
-  el.sign.value = state.sign;
   el.coverCaption.value = state.coverCaption || '';
 
   for (const [sel, key, cast] of OPTION_KEYS) {
@@ -1614,14 +1533,13 @@ for (const [sel, key, cast] of OPTION_KEYS) {
     });
     if (key === 'style') syncStyleDesc();
     if (key === 'font') warmFonts(state.font);
+    if (key === 'paper') craft()?.updateAmbientShader(activePalette());
     schedule();
   });
 }
 
 el.title.addEventListener('input', (e) => { state.title = e.target.value; schedule(); });
 el.body.addEventListener('input', (e) => { state.body = e.target.value; schedule(); });
-el.kicker.addEventListener('input', (e) => { state.kicker = e.target.value; schedule(); });
-el.sign.addEventListener('input', (e) => { state.sign = e.target.value; schedule(); });
 el.coverCaption.addEventListener('input', (e) => { state.coverCaption = e.target.value; schedule(); });
 el.save.addEventListener('click', downloadAll);
 
@@ -1643,6 +1561,7 @@ function activateTab(tabName) {
   });
   el.panelWrite.hidden = tabName !== 'write';
   el.panelSet.hidden = tabName !== 'set';
+  craft()?.syncAllSliders(true);
 }
 
 el.tabs.addEventListener('click', (e) => {
@@ -1670,8 +1589,6 @@ el.tabs.addEventListener('keydown', (e) => {
 /* ── 示例填入 & 可撤销清空 ─────────────────────────────────────────── */
 
 const DEMO_TITLE = '生存，还是毁灭';
-const DEMO_KICKER = 'No. 01 · 剧场手记';
-const DEMO_SIGN = '《哈姆雷特》第三幕第一场';
 const DEMO_BODY = [
   '> 生存，还是毁灭，问题就在这里。默默忍受命运的暴击，还是挺身而出，与无边的苦难对抗，把它们一举扫平——哪一样更高贵？',
   '## 独白',
@@ -1687,17 +1604,13 @@ const DEMO_BODY = [
 ].join('\n\n');
 
 el.demo.addEventListener('click', () => {
-  const prev = { title: state.title, body: state.body, kicker: state.kicker, sign: state.sign };
+  const prev = { title: state.title, body: state.body };
   const hadDraft = Boolean(prev.title.trim() || prev.body.trim());
 
   state.title = DEMO_TITLE;
   state.body = DEMO_BODY;
-  if (!state.kicker.trim()) state.kicker = DEMO_KICKER;
-  if (!state.sign.trim()) state.sign = DEMO_SIGN;
   el.title.value = state.title;
   el.body.value = state.body;
-  el.kicker.value = state.kicker;
-  el.sign.value = state.sign;
   activateTab('write');
   render();
   store();
@@ -1708,12 +1621,8 @@ el.demo.addEventListener('click', () => {
     onAction: () => {
       state.title = prev.title;
       state.body = prev.body;
-      state.kicker = prev.kicker;
-      state.sign = prev.sign;
       el.title.value = state.title;
       el.body.value = state.body;
-      el.kicker.value = state.kicker;
-      el.sign.value = state.sign;
       render();
       store();
       showToast('已恢复');
@@ -1722,7 +1631,7 @@ el.demo.addEventListener('click', () => {
 });
 
 el.clear.addEventListener('click', () => {
-  const prev = { title: state.title, body: state.body, kicker: state.kicker, sign: state.sign };
+  const prev = { title: state.title, body: state.body };
   state.title = '';
   state.body = '';
   el.title.value = '';
@@ -1737,12 +1646,8 @@ el.clear.addEventListener('click', () => {
     onAction: () => {
       state.title = prev.title;
       state.body = prev.body;
-      state.kicker = prev.kicker;
-      state.sign = prev.sign;
       el.title.value = state.title;
       el.body.value = state.body;
-      el.kicker.value = state.kicker;
-      el.sign.value = state.sign;
       render();
       store();
       showToast('已恢复');
@@ -1752,4 +1657,15 @@ el.clear.addEventListener('click', () => {
 
 restore();
 render();
+
+// 初始化 Craft 引擎：Paper Shaders 氛围层 + Motion 弹簧滑块 + GSAP 首屏入场
+if (craft()) {
+  craft().initAmbientShader(el.ambientShader, activePalette());
+  craft().attachSlidingIndicator(el.themeSwitch);
+  craft().attachSlidingIndicator(el.tabs, { activeAttr: 'aria-selected', activeVal: 'true', kind: 'underline' });
+  for (const [sel] of OPTION_KEYS) {
+    craft().attachSlidingIndicator($(sel));
+  }
+  craft().initEntrance();
+}
 })();
